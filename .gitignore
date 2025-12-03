@@ -2,3 +2,5 @@ node_modules/
 .cache/
 网页截图/
 *.log
+输出/
+提案草稿*.md

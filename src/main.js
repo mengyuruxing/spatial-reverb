@@ -156,6 +156,7 @@ const hud = createHUD(document.querySelector('#hud'), {
   onWet: v => audio?.setWet(v),
   onTogglePlay: togglePlay,
   onSwitchScene: () => switchScene((sceneIndex + 1) % SCENES.length),
+  onPickScene: (i) => switchScene(i),
   onFile: async file => {
     if (!audio) return;
     try {
@@ -168,6 +169,7 @@ const hud = createHUD(document.querySelector('#hud'), {
 });
 
 hud.setStatus('正在准备空间');
+hud.setSceneList(SCENES.map((s, i) => ({ id: s.id, label: s.label, icon: s.icon, caption: s.caption, index: i })));
 hud.showIntro();
 document.body.classList.add('is-intro');
 
@@ -207,6 +209,8 @@ function mountScene(entry) {
   engine.applyLighting(authored.lighting);
   // 新材质需要拿到 envMap（PBR 的金属/玻璃全靠它）
   engine.applyEnvironment();
+  // 触屏起步档（关 bloom）在场景挂载时立即生效，不等首次降档
+  applyQuality();
 
   shafts = createLightShafts(scene, authored.shafts || []);
   // 尘埃体积跟着房间尺寸走：小房间里撒 200 颗尘埃会很脏，
@@ -643,6 +647,11 @@ canvas.addEventListener('click', () => {
  *   档 3：关 bloom + 关 GTAO + pixelRatio 1.0
  */
 let qualityLevel = 0;
+// 触屏设备从「关辉光」起步：手机 GPU 跑 GTAO+bloom 双全屏 pass 太吃力，
+// 与其让玩家先经历卡顿再等自动降档，不如直接从档 1 起步（桌面不受影响）。
+if (window.matchMedia?.('(hover: none) and (pointer: coarse)').matches) {
+  qualityLevel = 1;
+}
 let lowStreak = 0;
 const QUALITY_NAMES = ['全开', '关辉光', '低遮蔽', '最低'];
 

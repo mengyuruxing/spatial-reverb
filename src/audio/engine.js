@@ -253,7 +253,14 @@ export async function createAudioEngine({ sceneId: initialSceneId = 'cathedral',
 
   async function decodeBuffer(bytes) {
     const target = ctx || getTempContext();
-    return target.decodeAudioData(bytes);
+    // iOS Safari 的 decodeAudioData 只支持老式回调签名，包一层 Promise
+    // 并做能力检测：现代浏览器直接走 Promise 形式。
+    if (target.decodeAudioData.length === 1 || !target.decodeAudioData.length) {
+      return target.decodeAudioData(bytes);
+    }
+    return new Promise((resolve, reject) => {
+      target.decodeAudioData(bytes, resolve, reject);
+    });
   }
 
   /* 创建实时上下文并搭好整条链路（必须在用户手势内调用） */

@@ -1298,3 +1298,51 @@ body.is-ui-mode::before {
   padding: 8px 20px;
   font-size: 11px;
 }
+
+/* ---------- 场景切换列表弹层 ---------- */
+.hud-scene-menu {
+  position: absolute;
+  top: calc(var(--hud-gap) + 38px);
+  right: var(--hud-gap);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 148px;
+  padding: 8px;
+  background: var(--hud-panel-strong);
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  backdrop-filter: blur(12px) saturate(115%);
+  -webkit-backdrop-filter: blur(12px) saturate(115%);
+}
+
+.hud-scene-menu[hidden] {
+  display: none;
+}
+
+.hud-scene-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--hud-line-soft);
+  text-align: left;
+}
+
+.hud-scene-item:hover {
+  border-color: var(--hud-accent);
+}
+
+.hud-scene-item-icon {
+  font-family: var(--hud-font);
+  font-size: 14px;
+  color: var(--hud-accent);
+  width: 1.2em;
+  text-align: center;
+}
+
+.hud-scene-item-label {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  color: var(--hud-ink);
+}

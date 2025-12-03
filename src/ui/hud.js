@@ -118,14 +118,33 @@ export function createHUD(root, callbacks = {}) {
   fsBtn.title = '切换全屏';
   fsBtn.innerHTML = ICONS.fullscreen;
 
-  // 切换场景：只有一个按钮，点一下换下一个空间。
-  // 场景多了也不做下拉菜单——列表一长就挡住画面，来回按更利落。
+  // 切换场景：点「换空间」弹出列表，点选目标空间后回调 onPickScene。
+  // 原来的循环切换（每次下一个）在四个场景下要连点，列表更直接。
   const sceneBtn = el('button', 'hud-btn hud-scene-btn', '换空间');
   sceneBtn.type = 'button';
-  sceneBtn.setAttribute('aria-label', '切换到下一个空间');
-  sceneBtn.title = '切换到下一个空间 (Tab)';
+  sceneBtn.setAttribute('aria-label', '切换空间');
+  sceneBtn.title = '切换空间 (Tab)';
+
+  // 场景列表弹层：竖排按钮，逐项回调 onPickScene(序号)
+  const sceneMenu = el('div', 'hud-scene-menu');
+  sceneMenu.hidden = true;
+  sceneMenu.setAttribute('role', 'menu');
+  const sceneEntries = [];
+  const toggleSceneMenu = (force) => {
+    const show = force != null ? force : sceneMenu.hidden;
+    sceneMenu.hidden = !show;
+    sceneBtn.classList.toggle('is-active', show);
+  };
+  on(sceneBtn, 'click', (e) => {
+    e.currentTarget.blur();
+    toggleSceneMenu();
+  });
+  on(window, 'keydown', (e) => {
+    if (e.code === 'Escape') toggleSceneMenu(false);
+  });
 
   topRight.append(sceneBtn, helpBtn, fsBtn);
+  topRight.append(sceneMenu);
 
   // ---------- 准星 ----------
   const crosshair = el('div', 'hud-crosshair');
@@ -561,10 +580,29 @@ export function createHUD(root, callbacks = {}) {
     if (typeof helpDialog.close === 'function') helpDialog.close();
   });
 
-  on(sceneBtn, 'click', (e) => {
-    e.currentTarget.blur();
-    if (typeof cb.onSwitchScene === 'function') cb.onSwitchScene();
-  });
+  /**
+   * 注入场景列表（main.js 调用一次）：
+   * scenes: [{ id, label, icon, caption }]，点选项回调 onPickScene(index)
+   */
+  const setSceneList = (scenes) => {
+    sceneMenu.replaceChildren();
+    sceneEntries.length = 0;
+    (Array.isArray(scenes) ? scenes : []).forEach((s, i) => {
+      const item = el('button', 'hud-btn hud-scene-item');
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.innerHTML =
+        `<span class="hud-scene-item-icon">${s.icon || ''}</span>` +
+        `<span class="hud-scene-item-label">${s.label || s.id}</span>`;
+      item.title = s.caption || '';
+      on(item, 'click', () => {
+        toggleSceneMenu(false);
+        if (typeof cb.onPickScene === 'function') cb.onPickScene(i);
+      });
+      sceneEntries.push(item);
+      sceneMenu.append(item);
+    });
+  };
 
   // 纯听觉模式：按钮可点（无头测试用），键位路由在 main.js（H 键）
   let audioOnly = false;
@@ -580,13 +618,13 @@ export function createHUD(root, callbacks = {}) {
     setAudioOnlyUI(!audioOnly);
   });
 
-  // Tab 键也可切换，省得切出鼠标去点
+  // Tab 键呼出/关闭场景列表（原为循环切换），省得切出鼠标去点
   on(window, 'keydown', (e) => {
     if (e.code !== 'Tab' || e.repeat) return;
     // 开场卡还开着时 Tab 用来跳焦点，不该触发切场景
     if (intro.classList.contains('hidden') === false) return;
     e.preventDefault();
-    if (typeof cb.onSwitchScene === 'function') cb.onSwitchScene();
+    toggleSceneMenu();
   });
 
   const requestFullscreen = () => {
@@ -744,6 +782,11 @@ export function createHUD(root, callbacks = {}) {
     },
 
     /** 切换场景时重建分区条 */
+    /** 注入场景列表（点「换空间」弹出） */
+    setSceneList(scenes) {
+      setSceneList(scenes);
+    },
+
     setZones(list) {
       rebuildWeights(list);
     },

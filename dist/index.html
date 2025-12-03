@@ -43427,7 +43427,6 @@ for (let z = 19; z >= -19; z -= 5.5) LIGHT_Z.push(z);
 // 教堂靠暖光，隧道靠冷光里的一两点暖，这是两种空间最直观的颜色差。
 const TUN = {
   light: 0xe8faf8,
-  exitGlow: 0x63e0a8,
   water: 0x394054,
 };
 
@@ -43876,7 +43875,10 @@ function buildTunnel() {
   const mWater = pbrMaterial(MAT.WATER, {
     color: TUN.water, transparent: true, opacity: 1, side: DoubleSide,
   });
-  const mExit = emissiveSurface(TUN.exitGlow, { transparent: true, opacity: 0.9 });
+  // 出口标识：降到 bloom 阈值下（0.92）并去透明——MeshBasic 纯色 +
+  // transparent 在运动中与 bloom 阈值互相越过，产生像素级闪烁。
+  // 改成不透明 + 稍暗的绿，bloom 不再抓它，稳定且依然醒目。
+  const mExit = new MeshBasicMaterial({ color: 0x4cc08a, toneMapped: false });
 
   /* ---------- 地面 ---------- */
   const floor = new Mesh(new PlaneGeometry(HALF_W * 2, Z_NEAR - Z_FAR), mFloor);
@@ -43957,13 +43959,25 @@ function buildTunnel() {
     tube.userData.noOutline = true;
     lampGroup.add(tube);
 
-    // 灯管外的一圈柔光：一段很短的横向光晕，让灯具在画面里像在发光，
-    // 而不是一块贴上去的白色方块
+    // 灯管外的一圈柔光：专用灯晕贴图（横长椭圆径向渐变），不能用
+    // poolTex（地面光斑贴图）——从侧面看 halo 就是方块亮斑。透明度
+    // 0.7→0.4：过亮的 additive 面片在运动中会产生像素级闪烁。
+    const haloCv = document.createElement('canvas');
+    haloCv.width = 128; haloCv.height = 64;
+    const haloCtx = haloCv.getContext('2d');
+    const hg = haloCtx.createRadialGradient(64, 32, 2, 64, 32, 62);
+    hg.addColorStop(0, 'rgba(240,252,250,0.55)');
+    hg.addColorStop(0.35, 'rgba(214,242,242,0.22)');
+    hg.addColorStop(1, 'rgba(150,190,200,0)');
+    haloCtx.fillStyle = hg;
+    haloCtx.fillRect(0, 0, 128, 64);
+    const haloTex = new CanvasTexture(haloCv);
+    haloTex.colorSpace = SRGBColorSpace;
     const halo = new Mesh(
       new PlaneGeometry(2.6, 3.4),
       new MeshBasicMaterial({
-        map: poolTex, transparent: true, depthWrite: false,
-        blending: AdditiveBlending, toneMapped: false, opacity: 0.7,
+        map: haloTex, transparent: true, depthWrite: false,
+        blending: AdditiveBlending, toneMapped: false, opacity: 0.4,
       }),
     );
     halo.position.set(0, APEX_Y - 0.62, z);
@@ -44061,10 +44075,23 @@ function buildTunnel() {
   farWall.rotation.y = Math.PI;
   group.add(farWall);
 
-  // 端墙中央的一块暗面：远处没有灯，只有一点冷光和出口标识
+  // 端墙中央的一块暗面：远处没有灯，只有一点冷光和出口标识。
+  // 用竖向渐变（上暗下微亮）代替平涂色块——平涂在屏幕上就是一块
+  // 分辨率级别的死色，和瓷砖/混凝土的纹理放一起特别假。
+  const farCv = document.createElement('canvas');
+  farCv.width = 2; farCv.height = 256;
+  const farCtx = farCv.getContext('2d');
+  const fg = farCtx.createLinearGradient(0, 0, 0, 256);
+  fg.addColorStop(0, '#232838');
+  fg.addColorStop(0.55, '#2c3244');
+  fg.addColorStop(1, '#3a4258');
+  farCtx.fillStyle = fg;
+  farCtx.fillRect(0, 0, 2, 256);
+  const farTex = new CanvasTexture(farCv);
+  farTex.colorSpace = SRGBColorSpace;
   const farGlow = new Mesh(
     new PlaneGeometry(HALF_W * 1.1, APEX_Y * 0.46),
-    new MeshBasicMaterial({ color: 0x2c3244, toneMapped: false }),
+    new MeshBasicMaterial({ map: farTex, toneMapped: false }),
   );
   farGlow.position.set(0, APEX_Y * 0.24, Z_FAR + 0.12);
   farGlow.userData.noOutline = true;
@@ -45825,7 +45852,14 @@ async function createAudioEngine({ sceneId: initialSceneId = 'cathedral', onStat
 
   async function decodeBuffer(bytes) {
     const target = ctx || getTempContext();
-    return target.decodeAudioData(bytes);
+    // iOS Safari 的 decodeAudioData 只支持老式回调签名，包一层 Promise
+    // 并做能力检测：现代浏览器直接走 Promise 形式。
+    if (target.decodeAudioData.length === 1 || !target.decodeAudioData.length) {
+      return target.decodeAudioData(bytes);
+    }
+    return new Promise((resolve, reject) => {
+      target.decodeAudioData(bytes, resolve, reject);
+    });
   }
 
   /* 创建实时上下文并搭好整条链路（必须在用户手势内调用） */
@@ -46855,14 +46889,32 @@ function createHUD(root, callbacks = {}) {
   fsBtn.title = '切换全屏';
   fsBtn.innerHTML = ICONS.fullscreen;
 
-  // 切换场景：只有一个按钮，点一下换下一个空间。
-  // 场景多了也不做下拉菜单——列表一长就挡住画面，来回按更利落。
+  // 切换场景：点「换空间」弹出列表，点选目标空间后回调 onPickScene。
+  // 原来的循环切换（每次下一个）在四个场景下要连点，列表更直接。
   const sceneBtn = el('button', 'hud-btn hud-scene-btn', '换空间');
   sceneBtn.type = 'button';
-  sceneBtn.setAttribute('aria-label', '切换到下一个空间');
-  sceneBtn.title = '切换到下一个空间 (Tab)';
+  sceneBtn.setAttribute('aria-label', '切换空间');
+  sceneBtn.title = '切换空间 (Tab)';
+
+  // 场景列表弹层：竖排按钮，逐项回调 onPickScene(序号)
+  const sceneMenu = el('div', 'hud-scene-menu');
+  sceneMenu.hidden = true;
+  sceneMenu.setAttribute('role', 'menu');
+  const toggleSceneMenu = (force) => {
+    const show = force != null ? force : sceneMenu.hidden;
+    sceneMenu.hidden = !show;
+    sceneBtn.classList.toggle('is-active', show);
+  };
+  on(sceneBtn, 'click', (e) => {
+    e.currentTarget.blur();
+    toggleSceneMenu();
+  });
+  on(window, 'keydown', (e) => {
+    if (e.code === 'Escape') toggleSceneMenu(false);
+  });
 
   topRight.append(sceneBtn, helpBtn, fsBtn);
+  topRight.append(sceneMenu);
 
   // ---------- 准星 ----------
   const crosshair = el('div', 'hud-crosshair');
@@ -47296,10 +47348,27 @@ function createHUD(root, callbacks = {}) {
     if (typeof helpDialog.close === 'function') helpDialog.close();
   });
 
-  on(sceneBtn, 'click', (e) => {
-    e.currentTarget.blur();
-    if (typeof cb.onSwitchScene === 'function') cb.onSwitchScene();
-  });
+  /**
+   * 注入场景列表（main.js 调用一次）：
+   * scenes: [{ id, label, icon, caption }]，点选项回调 onPickScene(index)
+   */
+  const setSceneList = (scenes) => {
+    sceneMenu.replaceChildren();
+    (Array.isArray(scenes) ? scenes : []).forEach((s, i) => {
+      const item = el('button', 'hud-btn hud-scene-item');
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.innerHTML =
+        `<span class="hud-scene-item-icon">${s.icon || ''}</span>` +
+        `<span class="hud-scene-item-label">${s.label || s.id}</span>`;
+      item.title = s.caption || '';
+      on(item, 'click', () => {
+        toggleSceneMenu(false);
+        if (typeof cb.onPickScene === 'function') cb.onPickScene(i);
+      });
+      sceneMenu.append(item);
+    });
+  };
 
   // 纯听觉模式：按钮可点（无头测试用），键位路由在 main.js（H 键）
   let audioOnly = false;
@@ -47315,13 +47384,13 @@ function createHUD(root, callbacks = {}) {
     setAudioOnlyUI(!audioOnly);
   });
 
-  // Tab 键也可切换，省得切出鼠标去点
+  // Tab 键呼出/关闭场景列表（原为循环切换），省得切出鼠标去点
   on(window, 'keydown', (e) => {
     if (e.code !== 'Tab' || e.repeat) return;
     // 开场卡还开着时 Tab 用来跳焦点，不该触发切场景
     if (intro.classList.contains('hidden') === false) return;
     e.preventDefault();
-    if (typeof cb.onSwitchScene === 'function') cb.onSwitchScene();
+    toggleSceneMenu();
   });
 
   const requestFullscreen = () => {
@@ -47479,6 +47548,11 @@ function createHUD(root, callbacks = {}) {
     },
 
     /** 切换场景时重建分区条 */
+    /** 注入场景列表（点「换空间」弹出） */
+    setSceneList(scenes) {
+      setSceneList(scenes);
+    },
+
     setZones(list) {
       rebuildWeights(list);
     },
@@ -47741,6 +47815,7 @@ const hud = createHUD(document.querySelector('#hud'), {
   onWet: v => audio?.setWet(v),
   onTogglePlay: togglePlay,
   onSwitchScene: () => switchScene((sceneIndex + 1) % SCENES.length),
+  onPickScene: (i) => switchScene(i),
   onFile: async file => {
     if (!audio) return;
     try {
@@ -47753,6 +47828,7 @@ const hud = createHUD(document.querySelector('#hud'), {
 });
 
 hud.setStatus('正在准备空间');
+hud.setSceneList(SCENES.map((s, i) => ({ id: s.id, label: s.label, icon: s.icon, caption: s.caption, index: i })));
 hud.showIntro();
 document.body.classList.add('is-intro');
 
@@ -47792,6 +47868,8 @@ function mountScene(entry) {
   engine.applyLighting(authored.lighting);
   // 新材质需要拿到 envMap（PBR 的金属/玻璃全靠它）
   engine.applyEnvironment();
+  // 触屏起步档（关 bloom）在场景挂载时立即生效，不等首次降档
+  applyQuality();
 
   shafts = createLightShafts(scene, authored.shafts || []);
   // 尘埃体积跟着房间尺寸走：小房间里撒 200 颗尘埃会很脏，
@@ -48210,6 +48288,11 @@ canvas.addEventListener('click', () => {
  *   档 3：关 bloom + 关 GTAO + pixelRatio 1.0
  */
 let qualityLevel = 0;
+// 触屏设备从「关辉光」起步：手机 GPU 跑 GTAO+bloom 双全屏 pass 太吃力，
+// 与其让玩家先经历卡顿再等自动降档，不如直接从档 1 起步（桌面不受影响）。
+if (window.matchMedia?.('(hover: none) and (pointer: coarse)').matches) {
+  qualityLevel = 1;
+}
 let lowStreak = 0;
 const QUALITY_NAMES = ['全开', '关辉光', '低遮蔽', '最低'];
 
@@ -49627,6 +49710,54 @@ body.is-ui-mode::before {
   margin-top: 8px;
   padding: 8px 20px;
   font-size: 11px;
+}
+
+/* ---------- 场景切换列表弹层 ---------- */
+.hud-scene-menu {
+  position: absolute;
+  top: calc(var(--hud-gap) + 38px);
+  right: var(--hud-gap);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 148px;
+  padding: 8px;
+  background: var(--hud-panel-strong);
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  backdrop-filter: blur(12px) saturate(115%);
+  -webkit-backdrop-filter: blur(12px) saturate(115%);
+}
+
+.hud-scene-menu[hidden] {
+  display: none;
+}
+
+.hud-scene-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--hud-line-soft);
+  text-align: left;
+}
+
+.hud-scene-item:hover {
+  border-color: var(--hud-accent);
+}
+
+.hud-scene-item-icon {
+  font-family: var(--hud-font);
+  font-size: 14px;
+  color: var(--hud-accent);
+  width: 1.2em;
+  text-align: center;
+}
+
+.hud-scene-item-label {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  color: var(--hud-ink);
 }</style>
 </head>
 <body>

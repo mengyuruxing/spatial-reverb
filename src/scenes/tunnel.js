@@ -498,7 +498,10 @@ export function buildTunnel() {
   const mWater = pbrMaterial(MAT.WATER, {
     color: TUN.water, transparent: true, opacity: 1, side: THREE.DoubleSide,
   });
-  const mExit = emissiveSurface(TUN.exitGlow, { transparent: true, opacity: 0.9 });
+  // 出口标识：降到 bloom 阈值下（0.92）并去透明——MeshBasic 纯色 +
+  // transparent 在运动中与 bloom 阈值互相越过，产生像素级闪烁。
+  // 改成不透明 + 稍暗的绿，bloom 不再抓它，稳定且依然醒目。
+  const mExit = new THREE.MeshBasicMaterial({ color: 0x4cc08a, toneMapped: false });
 
   /* ---------- 地面 ---------- */
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(HALF_W * 2, Z_NEAR - Z_FAR), mFloor);
@@ -579,13 +582,25 @@ export function buildTunnel() {
     tube.userData.noOutline = true;
     lampGroup.add(tube);
 
-    // 灯管外的一圈柔光：一段很短的横向光晕，让灯具在画面里像在发光，
-    // 而不是一块贴上去的白色方块
+    // 灯管外的一圈柔光：专用灯晕贴图（横长椭圆径向渐变），不能用
+    // poolTex（地面光斑贴图）——从侧面看 halo 就是方块亮斑。透明度
+    // 0.7→0.4：过亮的 additive 面片在运动中会产生像素级闪烁。
+    const haloCv = document.createElement('canvas');
+    haloCv.width = 128; haloCv.height = 64;
+    const haloCtx = haloCv.getContext('2d');
+    const hg = haloCtx.createRadialGradient(64, 32, 2, 64, 32, 62);
+    hg.addColorStop(0, 'rgba(240,252,250,0.55)');
+    hg.addColorStop(0.35, 'rgba(214,242,242,0.22)');
+    hg.addColorStop(1, 'rgba(150,190,200,0)');
+    haloCtx.fillStyle = hg;
+    haloCtx.fillRect(0, 0, 128, 64);
+    const haloTex = new THREE.CanvasTexture(haloCv);
+    haloTex.colorSpace = THREE.SRGBColorSpace;
     const halo = new THREE.Mesh(
       new THREE.PlaneGeometry(2.6, 3.4),
       new THREE.MeshBasicMaterial({
-        map: poolTex, transparent: true, depthWrite: false,
-        blending: THREE.AdditiveBlending, toneMapped: false, opacity: 0.7,
+        map: haloTex, transparent: true, depthWrite: false,
+        blending: THREE.AdditiveBlending, toneMapped: false, opacity: 0.4,
       }),
     );
     halo.position.set(0, APEX_Y - 0.62, z);
@@ -683,10 +698,23 @@ export function buildTunnel() {
   farWall.rotation.y = Math.PI;
   group.add(farWall);
 
-  // 端墙中央的一块暗面：远处没有灯，只有一点冷光和出口标识
+  // 端墙中央的一块暗面：远处没有灯，只有一点冷光和出口标识。
+  // 用竖向渐变（上暗下微亮）代替平涂色块——平涂在屏幕上就是一块
+  // 分辨率级别的死色，和瓷砖/混凝土的纹理放一起特别假。
+  const farCv = document.createElement('canvas');
+  farCv.width = 2; farCv.height = 256;
+  const farCtx = farCv.getContext('2d');
+  const fg = farCtx.createLinearGradient(0, 0, 0, 256);
+  fg.addColorStop(0, '#232838');
+  fg.addColorStop(0.55, '#2c3244');
+  fg.addColorStop(1, '#3a4258');
+  farCtx.fillStyle = fg;
+  farCtx.fillRect(0, 0, 2, 256);
+  const farTex = new THREE.CanvasTexture(farCv);
+  farTex.colorSpace = THREE.SRGBColorSpace;
   const farGlow = new THREE.Mesh(
     new THREE.PlaneGeometry(HALF_W * 1.1, APEX_Y * 0.46),
-    new THREE.MeshBasicMaterial({ color: 0x2c3244, toneMapped: false }),
+    new THREE.MeshBasicMaterial({ map: farTex, toneMapped: false }),
   );
   farGlow.position.set(0, APEX_Y * 0.24, Z_FAR + 0.12);
   farGlow.userData.noOutline = true;
