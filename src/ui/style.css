@@ -1,0 +1,1300 @@
+/* ============================================================
+   余响 · HUD
+   日系动画电影感：极简 / 半透明 / 灰紫 / 奶油白 / 细线
+   ============================================================ */
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #ebe7f3;
+}
+
+#scene.is-dragging {
+  cursor: none;
+}
+
+#scene {
+  position: fixed;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  /* 默认隐藏光标：这是第一人称漫游，光标留着会一直挡在画面中间。
+     原来这里是 grab（手掌），玩家会误以为可以拖动，但实际是拖动视角，
+     手掌图标给出了错误的心理暗示，也解释了"为什么变手掌"。
+     需要看见光标时（开场卡、菜单）由 .is-cursor 覆盖。 */
+  cursor: none;
+}
+
+/* 开场卡打开时恢复普通光标，玩家要点按钮 */
+body.is-intro #scene,
+body.is-intro .hud {
+  cursor: default;
+}
+
+.hud {
+  /* 色板 */
+  --hud-ink: #efe9f5;            /* 奶油白文字 */
+  --hud-ink-dim: rgba(239, 233, 245, 0.62);
+  --hud-ink-faint: rgba(239, 233, 245, 0.38);
+  --hud-purple: #6f6478;          /* 灰紫 */
+  --hud-purple-deep: #4b4358;
+  --hud-panel: rgba(58, 50, 72, 0.42);
+  --hud-panel-strong: rgba(46, 39, 58, 0.78);
+  --hud-line: rgba(239, 233, 245, 0.22);
+  --hud-line-soft: rgba(239, 233, 245, 0.12);
+  --hud-accent: #d9c7a8;          /* 暖金，弱强调 */
+
+  --hud-radius: 3px;
+  --hud-gap: 14px;
+  --hud-bar-h: 50px; /* 由 JS 实测写入 */
+  --hud-font: "Hiragino Mincho ProN", "Yu Mincho", "Songti SC", "Noto Serif SC",
+    "Source Han Serif SC", "PingFang SC", "Microsoft YaHei", serif;
+  --hud-font-sans: "Hiragino Sans", "Yu Gothic", "PingFang SC", "Noto Sans SC",
+    "Microsoft YaHei", system-ui, sans-serif;
+
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  color: var(--hud-ink);
+  font-family: var(--hud-font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  contain: layout style;
+}
+
+.hud *,
+.hud *::before,
+.hud *::after {
+  box-sizing: border-box;
+}
+
+.hud button,
+.hud input {
+  font-family: inherit;
+  color: inherit;
+}
+
+/* 焦点可见 */
+.hud :focus-visible {
+  outline: 1px solid var(--hud-ink);
+  outline-offset: 2px;
+}
+
+/* ---------- 通用面板 ---------- */
+.hud-panel {
+  position: absolute;
+  pointer-events: auto;
+}
+
+.hud-panel--title {
+  top: var(--hud-gap);
+  left: var(--hud-gap);
+  padding: 2px 0 0;
+}
+
+.hud-title {
+  font-family: var(--hud-font);
+  font-size: 21px;
+  letter-spacing: 0.24em;
+  color: var(--hud-ink);
+  text-shadow: 0 1px 10px rgba(35, 28, 45, 0.55);
+}
+
+.hud-subtitle {
+  margin-top: 3px;
+  font-size: 9.5px;
+  letter-spacing: 0.26em;
+  color: var(--hud-ink-faint);
+  text-transform: uppercase;
+}
+
+.hud-status {
+  margin-top: 6px;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  color: var(--hud-ink-dim);
+  opacity: 0;
+  transform: translateY(-3px);
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+.hud-status.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+.hud-status[data-kind="warn"] {
+  color: #e6c9a0;
+}
+
+.hud-status[data-kind="error"] {
+  color: #e3b0b8;
+}
+
+.hud-status[data-kind="ok"] {
+  color: #bcd8c4;
+}
+
+/* ---------- 右上工具 ---------- */
+.hud-panel--tools {
+  top: var(--hud-gap);
+  right: var(--hud-gap);
+  display: flex;
+  gap: 8px;
+}
+
+.hud-btn {
+  appearance: none;
+  border: 1px solid var(--hud-line);
+  background: var(--hud-panel);
+  color: var(--hud-ink);
+  border-radius: var(--hud-radius);
+  padding: 6px 12px;
+  font-size: 11.5px;
+  letter-spacing: 0.18em;
+  cursor: pointer;
+  backdrop-filter: blur(9px) saturate(115%);
+  -webkit-backdrop-filter: blur(9px) saturate(115%);
+  transition: background 0.25s ease, border-color 0.25s ease, color 0.25s ease,
+    transform 0.18s ease;
+}
+
+.hud-btn:hover {
+  background: var(--hud-panel-strong);
+  border-color: rgba(239, 233, 245, 0.42);
+}
+
+.hud-btn:active {
+  transform: translateY(1px);
+}
+
+.hud-icon-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--hud-font);
+  font-size: 14px;
+  letter-spacing: 0;
+  line-height: 1;
+}
+
+.hud-icon-btn.is-active {
+  border-color: var(--hud-accent);
+  color: var(--hud-accent);
+}
+
+/* 换空间：唯一一个带字的顶部按钮，要能从两个圆形图标里跳出来 */
+.hud-scene-btn {
+  height: 30px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--hud-font);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  line-height: 1;
+}
+
+/* ---------- 准星 ---------- */
+.hud-crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  opacity: 0.5;
+  transition: opacity 0.4s ease;
+}
+
+.hud.is-playing .hud-crosshair {
+  opacity: 0.78;
+}
+
+.hud-crosshair-ring {
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(239, 233, 245, 0.5);
+  border-radius: 50%;
+}
+
+.hud-crosshair-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  border-radius: 50%;
+  background: var(--hud-ink);
+}
+
+/* ---------- 交互提示 ---------- */
+.hud-hint {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 46px);
+  transform: translate(-50%, 0);
+  padding: 7px 16px;
+  font-size: 11.5px;
+  letter-spacing: 0.16em;
+  color: var(--hud-ink-dim);
+  background: rgba(46, 39, 58, 0.34);
+  border: 1px solid var(--hud-line-soft);
+  border-radius: var(--hud-radius);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.9s ease;
+}
+
+.hud-hint.is-visible {
+  opacity: 1;
+}
+
+.hud-hint.is-fading {
+  opacity: 0;
+  transition: opacity 0.9s ease;
+}
+
+/* ---------- 左下区域 ---------- */
+.hud-panel--zone {
+  left: var(--hud-gap);
+  bottom: calc(var(--hud-gap) + var(--hud-bar-h) + 16px);
+  min-width: 178px;
+  padding: 10px 14px 11px;
+  background: var(--hud-panel);
+  border: 1px solid var(--hud-line-soft);
+  border-left: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  backdrop-filter: blur(10px) saturate(115%);
+  -webkit-backdrop-filter: blur(10px) saturate(115%);
+}
+
+.hud-zone-label {
+  font-family: var(--hud-font);
+  font-size: 15px;
+  letter-spacing: 0.2em;
+  color: var(--hud-ink);
+}
+
+.hud-zone-hint {
+  margin-top: 2px;
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: var(--hud-ink-faint);
+  min-height: 14px;
+}
+
+.hud-weights {
+  margin-top: 9px;
+  display: grid;
+  gap: 5px;
+}
+
+.hud-weight {
+  display: grid;
+  grid-template-columns: 34px 1fr 32px;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--hud-ink-faint);
+}
+
+.hud-weight-name {
+  color: var(--hud-ink-dim);
+}
+
+.hud-weight-track {
+  position: relative;
+  height: 2px;
+  background: rgba(239, 233, 245, 0.14);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.hud-weight-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  background: var(--hud-ink-dim);
+  transition: width 0.22s ease-out, background 0.4s ease;
+}
+
+.hud-weight-fill.is-active {
+  background: var(--hud-accent);
+}
+
+.hud-weight-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-ink-faint);
+}
+
+/* ---------- 错误 toast ---------- */
+.hud-toast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--hud-gap) + 92px);
+  transform: translate(-50%, 8px);
+  max-width: min(74vw, 520px);
+  padding: 9px 18px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  line-height: 1.6;
+  text-align: center;
+  color: var(--hud-ink);
+  background: rgba(58, 50, 72, 0.86);
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.32s ease, transform 0.32s ease, visibility 0s linear 0.32s;
+}
+
+.hud-toast.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition: opacity 0.32s ease, transform 0.32s ease, visibility 0s linear 0s;
+}
+
+/* intro 打开时 toast 移到顶部，避免压住卡片 */
+.hud.is-intro-open .hud-toast {
+  bottom: auto;
+  top: 96px;
+  transform: translate(-50%, -8px);
+}
+
+.hud.is-intro-open .hud-toast.is-visible {
+  transform: translate(-50%, 0);
+}
+
+/* ---------- 底部控制条 ---------- */
+.hud-panel--bar {
+  left: 50%;
+  bottom: var(--hud-gap);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  background: var(--hud-panel);
+  border: 1px solid var(--hud-line-soft);
+  border-radius: var(--hud-radius);
+  backdrop-filter: blur(12px) saturate(115%);
+  -webkit-backdrop-filter: blur(12px) saturate(115%);
+  max-width: calc(100vw - 2 * var(--hud-gap));
+}
+
+.hud-play {
+  flex: none;
+}
+
+.hud-track {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 148px;
+  max-width: 260px;
+}
+
+.hud-track-name {
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  color: var(--hud-ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 0.3s ease;
+}
+
+.hud-track.has-track .hud-track-name {
+  color: var(--hud-ink-dim);
+}
+
+.hud-progress {
+  position: relative;
+  display: block;
+  height: 1px;
+  background: rgba(239, 233, 245, 0.16);
+}
+
+.hud-progress-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  background: var(--hud-accent);
+  transition: width 0.12s linear;
+}
+
+/* ---------- 滑块 ---------- */
+.hud-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  color: var(--hud-ink-faint);
+  cursor: pointer;
+}
+
+.hud-slider-name {
+  white-space: nowrap;
+}
+
+.hud-slider-value {
+  width: 30px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-ink-dim);
+}
+
+.hud-range {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 92px;
+  height: 14px;
+  background: transparent;
+  cursor: pointer;
+  margin: 0;
+}
+
+.hud-range::-webkit-slider-runnable-track {
+  height: 1px;
+  background: linear-gradient(
+    to right,
+    var(--hud-ink-dim) 0%,
+    var(--hud-ink-dim) calc(var(--p, 0.5) * 100%),
+    rgba(239, 233, 245, 0.16) calc(var(--p, 0.5) * 100%),
+    rgba(239, 233, 245, 0.16) 100%
+  );
+}
+
+.hud-range::-moz-range-track {
+  height: 1px;
+  background: rgba(239, 233, 245, 0.16);
+}
+
+.hud-range::-moz-range-progress {
+  height: 1px;
+  background: var(--hud-ink-dim);
+}
+
+.hud-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 9px;
+  height: 9px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--hud-ink);
+  border: none;
+  box-shadow: 0 0 0 3px rgba(58, 50, 72, 0.35);
+  transition: transform 0.15s ease;
+}
+
+.hud-range::-moz-range-thumb {
+  width: 9px;
+  height: 9px;
+  border: none;
+  border-radius: 50%;
+  background: var(--hud-ink);
+}
+
+.hud-range:hover::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+
+.hud-upload {
+  flex: none;
+  white-space: nowrap;
+}
+
+.hud-file {
+  display: none;
+}
+
+/* ---------- Intro 卡片 ---------- */
+.hud-intro {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--hud-gap) + 66px);
+  transform: translateX(-50%);
+  pointer-events: auto;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.5s ease, transform 0.5s ease, visibility 0s linear 0s;
+}
+
+.hud-intro.hidden {
+  opacity: 0;
+  transform: translateX(-50%) translateY(10px);
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity 0.5s ease, transform 0.5s ease, visibility 0s linear 0.5s;
+}
+
+.hud-intro-card {
+  width: min(430px, calc(100vw - 2 * var(--hud-gap)));
+  padding: 24px 28px 22px;
+  background: rgba(46, 39, 58, 0.72);
+  border: 1px solid var(--hud-line-soft);
+  border-top: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  backdrop-filter: blur(16px) saturate(115%);
+  -webkit-backdrop-filter: blur(16px) saturate(115%);
+  box-shadow: 0 22px 60px rgba(28, 22, 36, 0.42);
+  text-align: left;
+}
+
+.hud-intro-title {
+  margin: 0;
+  font-family: var(--hud-font);
+  font-size: 26px;
+  font-weight: 400;
+  letter-spacing: 0.3em;
+  color: var(--hud-ink);
+}
+
+.hud-intro-lead {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.85;
+  letter-spacing: 0.06em;
+  color: var(--hud-ink-dim);
+}
+
+.hud-intro-keys {
+  list-style: none;
+  margin: 18px 0 20px;
+  padding: 15px 0 0;
+  border-top: 1px solid var(--hud-line-soft);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px 16px;
+}
+
+.hud-intro-key {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--hud-ink-faint);
+}
+
+.hud-kbd {
+  min-width: 74px;
+  padding: 3px 8px;
+  text-align: center;
+  font-family: var(--hud-font-sans);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--hud-ink-dim);
+  border: 1px solid var(--hud-line);
+  border-radius: 2px;
+  background: rgba(239, 233, 245, 0.04);
+  white-space: nowrap;
+}
+
+.hud-key-text {
+  white-space: nowrap;
+}
+
+.hud-start {
+  display: block;
+  width: 100%;
+  padding: 11px 0;
+  font-size: 12px;
+  letter-spacing: 0.34em;
+  text-indent: 0.34em;
+  color: var(--hud-ink);
+  background: rgba(217, 199, 168, 0.1);
+  border-color: rgba(217, 199, 168, 0.42);
+}
+
+.hud-start:hover {
+  background: rgba(217, 199, 168, 0.2);
+  border-color: var(--hud-accent);
+  color: #fff6e6;
+}
+
+/* ---------- Loading ---------- */
+.hud-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: rgba(38, 32, 48, 0.88);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  pointer-events: auto;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.4s ease, visibility 0s linear 0.4s;
+}
+
+.hud-loading.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.4s ease, visibility 0s linear 0s;
+}
+
+.hud-loading-text {
+  font-size: 11.5px;
+  letter-spacing: 0.32em;
+  color: var(--hud-ink-dim);
+}
+
+.hud-loading-track {
+  position: relative;
+  width: 168px;
+  height: 1px;
+  background: rgba(239, 233, 245, 0.14);
+  overflow: hidden;
+}
+
+.hud-loading-fill {
+  position: absolute;
+  inset: 0;
+  width: 34%;
+  background: linear-gradient(90deg, transparent, var(--hud-ink-dim), transparent);
+  animation: hud-sweep 1.5s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes hud-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(295%);
+  }
+}
+
+/* ---------- 遮屏（场景切换黑场） ---------- */
+.hud-curtain {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #211c2a;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  /* 遮住时慢一点，揭开时快一点：揭开要让人"看见"新场景，不能拖 */
+  transition: opacity 0.42s ease, visibility 0s linear 0.42s;
+}
+
+.hud-curtain.is-on {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 0.42s ease, visibility 0s linear 0s;
+}
+
+.hud-curtain-label {
+  font-size: 10.5px;
+  letter-spacing: 0.42em;
+  color: rgba(239, 233, 245, 0.5);
+  text-indent: 0.42em;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.hud-curtain.is-on .hud-curtain-label {
+  opacity: 1;
+  transition: opacity 0.45s ease 0.18s;
+}
+
+/* ---------- 移动端 ---------- */
+.hud-mobile {
+  position: absolute;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+}
+
+.hud-mobile-note {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--hud-gap) + 62px);
+  transform: translateX(-50%);
+  padding: 7px 14px;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--hud-ink-dim);
+  background: rgba(46, 39, 58, 0.6);
+  border: 1px solid var(--hud-line-soft);
+  border-radius: var(--hud-radius);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  white-space: nowrap;
+}
+
+.hud-dpad {
+  position: absolute;
+  left: 16px;
+  bottom: calc(var(--hud-gap) + var(--hud-bar-h) + 16px);
+  width: 138px;
+  height: 138px;
+  pointer-events: auto;
+}
+
+.hud-dpad-btn {
+  position: absolute;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(58, 50, 72, 0.5);
+  border: 1px solid var(--hud-line);
+  color: var(--hud-ink-dim);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  touch-action: none;
+}
+
+.hud-dpad-btn.is-up {
+  left: 48px;
+  top: 0;
+}
+
+.hud-dpad-btn.is-down {
+  left: 48px;
+  top: 96px;
+}
+
+.hud-dpad-btn.is-left {
+  left: 0;
+  top: 48px;
+}
+
+.hud-dpad-btn.is-right {
+  left: 96px;
+  top: 48px;
+}
+
+.hud-dpad-btn.is-active {
+  background: rgba(217, 199, 168, 0.24);
+  border-color: var(--hud-accent);
+  color: var(--hud-ink);
+}
+
+.hud-mobile-look {
+  position: absolute;
+  right: 16px;
+  bottom: calc(var(--hud-gap) + var(--hud-bar-h) + 16px);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--hud-ink-faint);
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  opacity: 0.7;
+}
+
+/* 触屏 / 窄屏：显示移动控件 */
+@media (hover: none) and (pointer: coarse) {
+  .hud-mobile {
+    display: block;
+  }
+}
+
+@media (max-width: 760px) {
+  .hud-mobile {
+    display: block;
+  }
+
+  .hud-title {
+    font-size: 18px;
+    letter-spacing: 0.2em;
+  }
+
+  .hud-subtitle {
+    font-size: 8.5px;
+    letter-spacing: 0.16em;
+  }
+
+  .hud-panel--bar {
+    gap: 10px;
+    padding: 7px 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+    width: calc(100vw - 2 * var(--hud-gap));
+  }
+
+  .hud-track {
+    min-width: 110px;
+    flex: 1 1 110px;
+  }
+
+  .hud-range {
+    width: 68px;
+  }
+
+  /* 移动端：位置面板移到左上（提示条下方），避开方向键 */
+  .hud-panel--zone {
+    top: calc(var(--hud-gap) + 104px);
+    bottom: auto;
+    left: var(--hud-gap);
+    min-width: 132px;
+    padding: 8px 11px 9px;
+  }
+
+  .hud-zone-label {
+    font-size: 13px;
+  }
+
+  .hud-intro {
+    bottom: calc(var(--hud-gap) + var(--hud-bar-h) + 14px);
+  }
+
+  .hud-intro-card {
+    padding: 20px 20px 18px;
+  }
+
+  .hud-intro-keys {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 运行时标记：JS 判定为触屏或窄屏 */
+.hud.is-touch .hud-mobile {
+  display: block;
+}
+
+.hud.is-touch .hud-panel--zone {
+  top: calc(var(--hud-gap) + 104px);
+  bottom: auto;
+  left: var(--hud-gap);
+  min-width: 132px;
+  padding: 8px 11px 9px;
+}
+
+.hud.is-touch .hud-title {
+  font-size: 18px;
+  letter-spacing: 0.2em;
+}
+
+.hud.is-touch .hud-subtitle {
+  font-size: 8.5px;
+  letter-spacing: 0.16em;
+}
+
+.hud.is-touch .hud-mobile-note {
+  top: calc(var(--hud-gap) + 62px);
+}
+
+/* 矮屏压缩 */
+@media (max-height: 560px) {
+  .hud-intro-keys {
+    margin-bottom: 14px;
+  }
+}
+
+/* ---------- 指针锁定状态 ---------- */
+/* 光标一律隐藏（见 #scene 的 cursor: none），锁定与否靠准星亮度和
+   底部提示条表达。不再依赖 cursor 形状——Shape 表达不了状态，
+   而且浏览器在 pointer lock 失败时不会给出任何视觉反馈。 */
+
+/* 未锁定时把准星压暗，明确「现在不是在漫游状态」 */
+
+/* ---------- 免按住转向模式 ---------- */
+/* 光标在这个模式下完全隐藏，因为鼠标位移被用来转视角，
+   光标停在原位反而会误导（尤其是靠近边缘自动归位的时候） */
+body.is-freelook #scene,
+body.is-freelook .hud {
+  cursor: none;
+}
+
+/* 但 UI 控件要恢复指针，否则点不到 */
+body.is-freelook .hud-btn,
+body.is-freelook .hud-range,
+body.is-freelook .hud-track,
+body.is-freelook input,
+body.is-freelook button {
+  cursor: pointer;
+}
+
+
+/* ---------- ESC 暂停 / 可操作 UI 模式 ---------- */
+/* 这个模式下视角冻结，鼠标必须可见——玩家要能点滑块、按按钮。
+   之前的实现无论什么状态都隐藏光标，导致暂停后找不到鼠标。 */
+body.is-ui-mode #scene,
+body.is-ui-mode .hud {
+  cursor: default;
+}
+
+body.is-ui-mode .hud-btn,
+body.is-ui-mode .hud-range,
+body.is-ui-mode .hud-track,
+body.is-ui-mode input,
+body.is-ui-mode button {
+  cursor: pointer;
+}
+
+/* 暂停时准星隐藏（不在漫游状态），并在画面中央上方显示一行提示 */
+body.is-ui-mode .hud-crosshair {
+  opacity: 0;
+}
+
+body.is-ui-mode::before {
+  content: '已暂停';
+  position: fixed;
+  left: 50%;
+  top: 38%;
+  transform: translateX(-50%);
+  z-index: 65;
+  padding: 10px 26px;
+  border-radius: 999px;
+  background: rgba(28, 24, 40, 0.66);
+  border: 1px solid rgba(239, 233, 245, 0.20);
+  color: rgba(244, 240, 250, 0.94);
+  font-family: var(--hud-font-sans);
+  font-size: 13px;
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* ---------- 物理量显示（zone 面板内） ---------- */
+.hud-physics {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hud-line-soft);
+  display: grid;
+  gap: 3px;
+}
+
+.hud-physics-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+}
+
+.hud-physics-label {
+  color: var(--hud-ink-faint);
+}
+
+.hud-physics-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-ink-dim);
+}
+
+/* ---------- 帮助弹窗 ---------- */
+.hud-dialog {
+  border: none;
+  padding: 0;
+  background: transparent;
+  max-width: none;
+}
+
+.hud-dialog::backdrop {
+  background: rgba(20, 14, 32, 0.55);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.hud-dialog-card {
+  min-width: 264px;
+  max-width: min(88vw, 360px);
+  padding: 20px 24px 18px;
+  background: var(--hud-panel-strong, rgba(46, 39, 58, 0.92));
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  color: var(--hud-ink);
+  font-family: var(--hud-font, inherit);
+  backdrop-filter: blur(14px) saturate(115%);
+  -webkit-backdrop-filter: blur(14px) saturate(115%);
+}
+
+.hud-dialog-title {
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: normal;
+  letter-spacing: 0.24em;
+  color: var(--hud-ink);
+}
+
+.hud-dialog-keys {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 7px 14px;
+  align-items: center;
+}
+
+.hud-dialog-keys dd {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--hud-ink-dim);
+}
+
+.hud-dialog-tip {
+  margin: 14px 0 16px;
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  color: var(--hud-ink-faint);
+}
+
+.hud-dialog-close {
+  width: 100%;
+}
+
+/* ---------- 纯听觉模式 ---------- */
+.hud-audio-only {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+
+.hud.is-audio-only .hud-audio-only {
+  opacity: 1;
+}
+
+/* 四角细线框 */
+.hud-audio-only::before,
+.hud-audio-only::after {
+  content: '';
+  position: absolute;
+  width: 56px;
+  height: 56px;
+  border: 1px solid rgba(239, 233, 245, 0.55);
+  pointer-events: none;
+}
+
+.hud-audio-only::before {
+  left: 18px;
+  top: 18px;
+  border-right: none;
+  border-bottom: none;
+}
+
+/* 右下角由 note 之外的 after 承担 */
+.hud-audio-only::after {
+  right: 18px;
+  bottom: calc(var(--hud-gap) + 64px);
+  border-left: none;
+  border-top: none;
+}
+
+/* 右上与左下用 note 的伪角补齐：外层再包一个元素成本太高，
+   直接给 note 两个伪角即可。 */
+.hud-audio-only-note {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--hud-gap) + 96px);
+  transform: translateX(-50%);
+  padding: 9px 20px;
+  font-size: 12px;
+  letter-spacing: 0.22em;
+  color: var(--hud-ink);
+  background: rgba(46, 39, 58, 0.5);
+  border: 1px solid var(--hud-line);
+  border-radius: 999px;
+  backdrop-filter: blur(9px);
+  -webkit-backdrop-filter: blur(9px);
+  white-space: nowrap;
+}
+
+.hud-audio-only-note::before,
+.hud-audio-only-note::after {
+  content: '';
+  position: fixed;
+  width: 56px;
+  height: 56px;
+  border: 1px solid rgba(239, 233, 245, 0.55);
+  pointer-events: none;
+}
+
+.hud-audio-only-note::before {
+  right: 18px;
+  top: 18px;
+  border-left: none;
+  border-bottom: none;
+}
+
+.hud-audio-only-note::after {
+  left: 18px;
+  bottom: calc(var(--hud-gap) + 64px);
+  border-right: none;
+  border-top: none;
+}
+
+/* 纯听觉小按钮：放底 bar 旁左下角 */
+.hud-audio-only-btn {
+  position: absolute;
+  left: var(--hud-gap);
+  bottom: calc(var(--hud-gap) + var(--hud-bar-h) + 16px + 0px);
+  transform: translateY(0);
+  font-family: var(--hud-font);
+  z-index: 2;
+}
+
+.hud-audio-only-btn.is-active {
+  border-color: var(--hud-accent);
+  color: var(--hud-accent);
+}
+
+/* 纯听觉开启时 zone 面板往上让一让，别压住按钮 */
+.hud.is-audio-only .hud-panel--zone {
+  transform: translateY(-36px);
+}
+
+.hud-panel--zone {
+  transition: transform 0.4s ease;
+}
+
+/* ---------- 导览提示（zone 面板上方浮出） ---------- */
+.hud-tour-label {
+  position: absolute;
+  left: var(--hud-gap);
+  bottom: calc(var(--hud-gap) + var(--hud-bar-h) + 16px + 118px);
+  max-width: min(72vw, 340px);
+  padding: 7px 14px;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  line-height: 1.7;
+  color: var(--hud-ink);
+  background: rgba(46, 39, 58, 0.5);
+  border: 1px solid var(--hud-line-soft);
+  border-left: 1px solid var(--hud-accent);
+  border-radius: var(--hud-radius);
+  backdrop-filter: blur(9px);
+  -webkit-backdrop-filter: blur(9px);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.45s ease, transform 0.45s ease;
+}
+
+.hud-tour-label.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---------- 对比胶囊（底 bar 左侧） ---------- */
+.hud-compare-pill {
+  position: absolute;
+  left: var(--hud-gap);
+  bottom: var(--hud-gap);
+  padding: 5px 13px;
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-ink);
+  background: var(--hud-panel);
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 999px;
+  backdrop-filter: blur(9px);
+  -webkit-backdrop-filter: blur(9px);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* ---------- 竖屏引导（仅触屏 + 竖屏时显示） ---------- */
+.hud-rotate-hint {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(33, 28, 42, 0.82);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.4s ease, visibility 0s linear 0.4s;
+}
+
+.hud-rotate-hint.is-visible {
+  display: flex;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 0.4s ease, visibility 0s linear 0s;
+}
+
+.hud-rotate-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 34px;
+  background: rgba(46, 39, 58, 0.85);
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  text-align: center;
+}
+
+.hud-rotate-icon {
+  font-size: 44px;
+  line-height: 1;
+  color: var(--hud-accent);
+  animation: hud-rotate-wiggle 2.2s ease-in-out infinite;
+}
+
+@keyframes hud-rotate-wiggle {
+  0%, 20% { transform: rotate(0deg); }
+  40%, 60% { transform: rotate(90deg); }
+  80%, 100% { transform: rotate(0deg); }
+}
+
+.hud-rotate-title {
+  font-family: var(--hud-font);
+  font-size: 17px;
+  letter-spacing: 0.24em;
+  color: var(--hud-ink);
+}
+
+.hud-rotate-text {
+  max-width: 240px;
+  font-size: 11.5px;
+  line-height: 1.8;
+  letter-spacing: 0.08em;
+  color: var(--hud-ink-dim);
+}
+
+.hud-rotate-go {
+  margin-top: 8px;
+  padding: 8px 20px;
+  font-size: 11px;
+}

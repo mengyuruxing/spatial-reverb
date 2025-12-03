@@ -1,0 +1,4 @@
+node_modules/
+.cache/
+网页截图/
+*.log
