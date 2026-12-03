@@ -30,10 +30,10 @@ export function createOrbitAudio({ getCtx, getMasterGain, onStatus }) {
 
   // 参数（HUD 可改）
   let enabled = false;
-  let speed = 0.35;           // 圈/秒基数
+  let speed = 0.5;            // 圈/秒基数
   let pathMode = 'lissajous'; // 'circle' | 'lissajous'
   let dualSource = false;
-  let radius = 2.6;           // 环绕半径（相对听者）
+  let radius = 3.2;           // 环绕半径（相对听者/化身）
 
   // 运行相位
   let phase = 0;
@@ -110,11 +110,14 @@ export function createOrbitAudio({ getCtx, getMasterGain, onStatus }) {
     // 位置 = 听者 + 路径偏移（音源绕「人」转，不是绕房间中心）
     const ax = listenerPos.x + posA.x;
     const az = listenerPos.z + posA.z;
-    posA.y = 1.7 + Math.sin(phase * speed * TAU * 0.5) * 0.4;   // 轻微起伏
+    posA.y = 1.7 + Math.sin(phase * speed * TAU * 0.5) * 0.8;   // 明显起伏，环绕立体化
     if (pannerA) {
-      pannerA.positionX.value = ax;
-      pannerA.positionY.value = posA.y;
-      pannerA.positionZ.value = az;
+      // AudioParam 平滑插值：直接 .value 赋值会逐帧跳变，
+      // HRTF 在跳变瞬间产生爆音/梳状滤波——8D「不明显」的技术根因之一。
+      // 时间常数 0.05s：比帧间隔长（平滑），比绕圈周期短（不失真）。
+      pannerA.positionX.setTargetAtTime(ax, ctx.currentTime, 0.05);
+      pannerA.positionY.setTargetAtTime(posA.y, ctx.currentTime, 0.05);
+      pannerA.positionZ.setTargetAtTime(az, ctx.currentTime, 0.05);
     }
     if (orbA) {
       orbA.position.set(ax, posA.y, az);
@@ -127,9 +130,9 @@ export function createOrbitAudio({ getCtx, getMasterGain, onStatus }) {
       posB.x = listenerPos.x + Math.cos(a) * radius;
       posB.z = listenerPos.z + Math.sin(a) * radius;
       posB.y = 1.7 - Math.sin(phase * speed * TAU * 0.5) * 0.4;
-      pannerB.positionX.value = posB.x;
-      pannerB.positionY.value = posB.y;
-      pannerB.positionZ.value = posB.z;
+      pannerB.positionX.setTargetAtTime(posB.x, ctx.currentTime, 0.05);
+      pannerB.positionY.setTargetAtTime(posB.y, ctx.currentTime, 0.05);
+      pannerB.positionZ.setTargetAtTime(posB.z, ctx.currentTime, 0.05);
       if (orbB) { orbB.position.set(posB.x, posB.y, posB.z); orbB.visible = true; }
     } else if (orbB) {
       orbB.visible = false;

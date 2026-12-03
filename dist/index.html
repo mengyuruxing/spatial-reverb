@@ -31499,6 +31499,287 @@ class InstancedMesh extends Mesh {
 
 }
 
+class LineBasicMaterial extends Material {
+
+	constructor( parameters ) {
+
+		super();
+
+		this.isLineBasicMaterial = true;
+
+		this.type = 'LineBasicMaterial';
+
+		this.color = new Color( 0xffffff );
+
+		this.map = null;
+
+		this.linewidth = 1;
+		this.linecap = 'round';
+		this.linejoin = 'round';
+
+		this.fog = true;
+
+		this.setValues( parameters );
+
+	}
+
+
+	copy( source ) {
+
+		super.copy( source );
+
+		this.color.copy( source.color );
+
+		this.map = source.map;
+
+		this.linewidth = source.linewidth;
+		this.linecap = source.linecap;
+		this.linejoin = source.linejoin;
+
+		this.fog = source.fog;
+
+		return this;
+
+	}
+
+}
+
+const _vStart = /*@__PURE__*/ new Vector3();
+const _vEnd = /*@__PURE__*/ new Vector3();
+
+const _inverseMatrix$1 = /*@__PURE__*/ new Matrix4();
+const _ray$1 = /*@__PURE__*/ new Ray();
+const _sphere$1 = /*@__PURE__*/ new Sphere();
+
+const _intersectPointOnRay = /*@__PURE__*/ new Vector3();
+const _intersectPointOnSegment = /*@__PURE__*/ new Vector3();
+
+class Line extends Object3D {
+
+	constructor( geometry = new BufferGeometry(), material = new LineBasicMaterial() ) {
+
+		super();
+
+		this.isLine = true;
+
+		this.type = 'Line';
+
+		this.geometry = geometry;
+		this.material = material;
+
+		this.updateMorphTargets();
+
+	}
+
+	copy( source, recursive ) {
+
+		super.copy( source, recursive );
+
+		this.material = Array.isArray( source.material ) ? source.material.slice() : source.material;
+		this.geometry = source.geometry;
+
+		return this;
+
+	}
+
+	computeLineDistances() {
+
+		const geometry = this.geometry;
+
+		// we assume non-indexed geometry
+
+		if ( geometry.index === null ) {
+
+			const positionAttribute = geometry.attributes.position;
+			const lineDistances = [ 0 ];
+
+			for ( let i = 1, l = positionAttribute.count; i < l; i ++ ) {
+
+				_vStart.fromBufferAttribute( positionAttribute, i - 1 );
+				_vEnd.fromBufferAttribute( positionAttribute, i );
+
+				lineDistances[ i ] = lineDistances[ i - 1 ];
+				lineDistances[ i ] += _vStart.distanceTo( _vEnd );
+
+			}
+
+			geometry.setAttribute( 'lineDistance', new Float32BufferAttribute( lineDistances, 1 ) );
+
+		} else {
+
+			console.warn( 'THREE.Line.computeLineDistances(): Computation only possible with non-indexed BufferGeometry.' );
+
+		}
+
+		return this;
+
+	}
+
+	raycast( raycaster, intersects ) {
+
+		const geometry = this.geometry;
+		const matrixWorld = this.matrixWorld;
+		const threshold = raycaster.params.Line.threshold;
+		const drawRange = geometry.drawRange;
+
+		// Checking boundingSphere distance to ray
+
+		if ( geometry.boundingSphere === null ) geometry.computeBoundingSphere();
+
+		_sphere$1.copy( geometry.boundingSphere );
+		_sphere$1.applyMatrix4( matrixWorld );
+		_sphere$1.radius += threshold;
+
+		if ( raycaster.ray.intersectsSphere( _sphere$1 ) === false ) return;
+
+		//
+
+		_inverseMatrix$1.copy( matrixWorld ).invert();
+		_ray$1.copy( raycaster.ray ).applyMatrix4( _inverseMatrix$1 );
+
+		const localThreshold = threshold / ( ( this.scale.x + this.scale.y + this.scale.z ) / 3 );
+		const localThresholdSq = localThreshold * localThreshold;
+
+		const step = this.isLineSegments ? 2 : 1;
+
+		const index = geometry.index;
+		const attributes = geometry.attributes;
+		const positionAttribute = attributes.position;
+
+		if ( index !== null ) {
+
+			const start = Math.max( 0, drawRange.start );
+			const end = Math.min( index.count, ( drawRange.start + drawRange.count ) );
+
+			for ( let i = start, l = end - 1; i < l; i += step ) {
+
+				const a = index.getX( i );
+				const b = index.getX( i + 1 );
+
+				const intersect = checkIntersection( this, raycaster, _ray$1, localThresholdSq, a, b );
+
+				if ( intersect ) {
+
+					intersects.push( intersect );
+
+				}
+
+			}
+
+			if ( this.isLineLoop ) {
+
+				const a = index.getX( end - 1 );
+				const b = index.getX( start );
+
+				const intersect = checkIntersection( this, raycaster, _ray$1, localThresholdSq, a, b );
+
+				if ( intersect ) {
+
+					intersects.push( intersect );
+
+				}
+
+			}
+
+		} else {
+
+			const start = Math.max( 0, drawRange.start );
+			const end = Math.min( positionAttribute.count, ( drawRange.start + drawRange.count ) );
+
+			for ( let i = start, l = end - 1; i < l; i += step ) {
+
+				const intersect = checkIntersection( this, raycaster, _ray$1, localThresholdSq, i, i + 1 );
+
+				if ( intersect ) {
+
+					intersects.push( intersect );
+
+				}
+
+			}
+
+			if ( this.isLineLoop ) {
+
+				const intersect = checkIntersection( this, raycaster, _ray$1, localThresholdSq, end - 1, start );
+
+				if ( intersect ) {
+
+					intersects.push( intersect );
+
+				}
+
+			}
+
+		}
+
+	}
+
+	updateMorphTargets() {
+
+		const geometry = this.geometry;
+
+		const morphAttributes = geometry.morphAttributes;
+		const keys = Object.keys( morphAttributes );
+
+		if ( keys.length > 0 ) {
+
+			const morphAttribute = morphAttributes[ keys[ 0 ] ];
+
+			if ( morphAttribute !== undefined ) {
+
+				this.morphTargetInfluences = [];
+				this.morphTargetDictionary = {};
+
+				for ( let m = 0, ml = morphAttribute.length; m < ml; m ++ ) {
+
+					const name = morphAttribute[ m ].name || String( m );
+
+					this.morphTargetInfluences.push( 0 );
+					this.morphTargetDictionary[ name ] = m;
+
+				}
+
+			}
+
+		}
+
+	}
+
+}
+
+function checkIntersection( object, raycaster, ray, thresholdSq, a, b ) {
+
+	const positionAttribute = object.geometry.attributes.position;
+
+	_vStart.fromBufferAttribute( positionAttribute, a );
+	_vEnd.fromBufferAttribute( positionAttribute, b );
+
+	const distSq = ray.distanceSqToSegment( _vStart, _vEnd, _intersectPointOnRay, _intersectPointOnSegment );
+
+	if ( distSq > thresholdSq ) return;
+
+	_intersectPointOnRay.applyMatrix4( object.matrixWorld ); // Move back to world space for distance calculation
+
+	const distance = raycaster.ray.origin.distanceTo( _intersectPointOnRay );
+
+	if ( distance < raycaster.near || distance > raycaster.far ) return;
+
+	return {
+
+		distance: distance,
+		// What do we want? intersection point on the ray or on the segment??
+		// point: raycaster.ray.at( distance ),
+		point: _intersectPointOnSegment.clone().applyMatrix4( object.matrixWorld ),
+		index: a,
+		face: null,
+		faceIndex: null,
+		barycoord: null,
+		object: object
+
+	};
+
+}
+
 class PointsMaterial extends Material {
 
 	constructor( parameters ) {
@@ -35813,6 +36094,127 @@ function toJSON$1( shapes, options, data ) {
 
 }
 
+class RingGeometry extends BufferGeometry {
+
+	constructor( innerRadius = 0.5, outerRadius = 1, thetaSegments = 32, phiSegments = 1, thetaStart = 0, thetaLength = Math.PI * 2 ) {
+
+		super();
+
+		this.type = 'RingGeometry';
+
+		this.parameters = {
+			innerRadius: innerRadius,
+			outerRadius: outerRadius,
+			thetaSegments: thetaSegments,
+			phiSegments: phiSegments,
+			thetaStart: thetaStart,
+			thetaLength: thetaLength
+		};
+
+		thetaSegments = Math.max( 3, thetaSegments );
+		phiSegments = Math.max( 1, phiSegments );
+
+		// buffers
+
+		const indices = [];
+		const vertices = [];
+		const normals = [];
+		const uvs = [];
+
+		// some helper variables
+
+		let radius = innerRadius;
+		const radiusStep = ( ( outerRadius - innerRadius ) / phiSegments );
+		const vertex = new Vector3();
+		const uv = new Vector2();
+
+		// generate vertices, normals and uvs
+
+		for ( let j = 0; j <= phiSegments; j ++ ) {
+
+			for ( let i = 0; i <= thetaSegments; i ++ ) {
+
+				// values are generate from the inside of the ring to the outside
+
+				const segment = thetaStart + i / thetaSegments * thetaLength;
+
+				// vertex
+
+				vertex.x = radius * Math.cos( segment );
+				vertex.y = radius * Math.sin( segment );
+
+				vertices.push( vertex.x, vertex.y, vertex.z );
+
+				// normal
+
+				normals.push( 0, 0, 1 );
+
+				// uv
+
+				uv.x = ( vertex.x / outerRadius + 1 ) / 2;
+				uv.y = ( vertex.y / outerRadius + 1 ) / 2;
+
+				uvs.push( uv.x, uv.y );
+
+			}
+
+			// increase the radius for next row of vertices
+
+			radius += radiusStep;
+
+		}
+
+		// indices
+
+		for ( let j = 0; j < phiSegments; j ++ ) {
+
+			const thetaSegmentLevel = j * ( thetaSegments + 1 );
+
+			for ( let i = 0; i < thetaSegments; i ++ ) {
+
+				const segment = i + thetaSegmentLevel;
+
+				const a = segment;
+				const b = segment + thetaSegments + 1;
+				const c = segment + thetaSegments + 2;
+				const d = segment + 1;
+
+				// faces
+
+				indices.push( a, b, d );
+				indices.push( b, c, d );
+
+			}
+
+		}
+
+		// build geometry
+
+		this.setIndex( indices );
+		this.setAttribute( 'position', new Float32BufferAttribute( vertices, 3 ) );
+		this.setAttribute( 'normal', new Float32BufferAttribute( normals, 3 ) );
+		this.setAttribute( 'uv', new Float32BufferAttribute( uvs, 2 ) );
+
+	}
+
+	copy( source ) {
+
+		super.copy( source );
+
+		this.parameters = Object.assign( {}, source.parameters );
+
+		return this;
+
+	}
+
+	static fromJSON( data ) {
+
+		return new RingGeometry( data.innerRadius, data.outerRadius, data.thetaSegments, data.phiSegments, data.thetaStart, data.thetaLength );
+
+	}
+
+}
+
 class ShapeGeometry extends BufferGeometry {
 
 	constructor( shapes = new Shape( [ new Vector2( 0, 0.5 ), new Vector2( -0.5, -0.5 ), new Vector2( 0.5, -0.5 ) ] ), curveSegments = 12 ) {
@@ -37785,26 +38187,61 @@ const PALETTE = Object.freeze({
   fill: 0x8098c8,
 });
 
-// First-person controls with pointer lock, drag fallback and axis-separated AABB collision.
-function createController(canvas, camera, colliders, spawn, yaw = 0) {
-  const position = new Vector3(...spawn);
-  const keys = new Set();
-  const velocity = new Vector3();
-  // Scene yaw=0 means looking toward +Z (three.js default looks toward -Z).
-  const euler = new Euler(0, yaw + Math.PI, 0, 'YXZ');
-  const playerRadius = 0.28;
-  let dragging = false;
-  let lastX = 0;
-  let lastY = 0;
-  let enabled = true;
+/* ============================================================
+   第三人称化身与虚拟摇杆
+   ============================================================
 
-  camera.position.copy(position);
-  camera.rotation.copy(euler);
+   化身是一个发光小球（声学上它就是「声源载体」：音乐挂在它
+   身上，走到哪响到哪）。相机在化身后上方跟随，拖屏可环绕
+   化身观察。移动靠屏幕虚拟摇杆（触屏）或 WASD（桌面）。
+
+   听者（audio listener）= 化身：走到哪听到哪，音乐始终贴身环绕。
+   ============================================================ */
+
+
+function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
+  // 化身状态：独立于相机的世界坐标
+  const position = new Vector3(spawn[0], 0, spawn[2]);
+  const velocity = new Vector3();
+  let heading = yaw + Math.PI;    // 化身朝向（弧度）
+
+  /* ---------- 化身外观：发光小球 + 底环 ---------- */
+  const group = new Group();
+  const body = new Mesh(
+    new SphereGeometry(0.16, 20, 16),
+    new MeshBasicMaterial({ color: 0xffe8b8, toneMapped: false }),
+  );
+  body.position.y = 0.9;
+  group.add(body);
+
+  // 底部光环：声波扩散的暗示，随移动呼吸
+  const ringMat = new MeshBasicMaterial({
+    color: 0xffe8b8, transparent: true, opacity: 0.35,
+    side: DoubleSide, toneMapped: false, depthWrite: false,
+  });
+  const ring = new Mesh(new RingGeometry(0.22, 0.26, 32), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.02;
+  group.add(ring);
+
+  group.position.copy(position);
+
+  /* ---------- 相机跟随参数 ---------- */
+  new Vector3(0, 2.6, 4.2);   // 后上方
+  const camPos = new Vector3();
+  const lookTarget = new Vector3();
+  let orbitYaw = 0;        // 拖屏环绕角（相对化身朝向）
+  let orbitPitch = 0.32;   // 俯仰
+  let camDistance = 4.2;
+
+  /* ---------- 输入状态 ---------- */
+  const keys = new Set();
+  let enabled = true;
+  const joy = { active: false, id: -1, cx: 0, cy: 0, x: 0, y: 0 };
 
   function collides(x, z) {
-    for (const b of colliders) {
-      if (x + playerRadius > b.minX && x - playerRadius < b.maxX &&
-          z + playerRadius > b.minZ && z - playerRadius < b.maxZ) return true;
+    for (const c of colliders) {
+      if (x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ) return true;
     }
     return false;
   }
@@ -37817,312 +38254,160 @@ function createController(canvas, camera, colliders, spawn, yaw = 0) {
     if (!collides(x, z)) position[axis] = next;
   }
 
-  function onKeyDown(e) {
+  /* ---------- 摇杆 DOM（动态注入，样式内联避免依赖 hud.css） ---------- */
+  const joyBase = document.createElement('div');
+  const joyKnob = document.createElement('div');
+  joyBase.className = 'avatar-joystick';
+  joyKnob.className = 'avatar-joystick-knob';
+  joyBase.appendChild(joyKnob);
+  document.body.appendChild(joyBase);
+
+  const onJoyDown = (e) => {
     if (!enabled) return;
+    joy.active = true;
+    joy.id = e.pointerId;
+    joy.cx = e.clientX; joy.cy = e.clientY;
+    joy.x = 0; joy.y = 0;
+    joyBase.classList.add('is-active');
+    e.preventDefault();
+  };
+  const onJoyMove = (e) => {
+    if (!joy.active || e.pointerId !== joy.id) return;
+    const dx = e.clientX - joy.cx, dy = e.clientY - joy.cy;
+    const max = 46;
+    const len = Math.hypot(dx, dy);
+    const cl = Math.min(len, max);
+    const nx = len > 0 ? dx / len : 0, ny = len > 0 ? dy / len : 0;
+    joyKnob.style.transform = `translate(${nx * cl}px, ${ny * cl}px)`;
+    joy.x = nx * (cl / max);
+    joy.y = ny * (cl / max);
+  };
+  const onJoyUp = (e) => {
+    if (e.pointerId !== joy.id) return;
+    joy.active = false;
+    joy.x = 0; joy.y = 0;
+    joyKnob.style.transform = '';
+    joyBase.classList.remove('is-active');
+  };
+
+  /* ---------- 拖屏环绕视角（未点在摇杆上的触点） ---------- */
+  let dragId = -1, dragX = 0, dragY = 0;
+
+  const onDown = (e) => {
+    if (!enabled) return;
+    dragId = e.pointerId; dragX = e.clientX; dragY = e.clientY;
+  };
+  const onMove = (e) => {
+    if (e.pointerId !== dragId || !enabled) return;
+    const dx = e.clientX - dragX, dy = e.clientY - dragY;
+    dragX = e.clientX; dragY = e.clientY;
+    orbitYaw -= dx * 0.006;
+    orbitPitch = Math.max(-0.1, Math.min(1.1, orbitPitch + dy * 0.004));
+  };
+  const onUp = (e) => { if (e.pointerId === dragId) dragId = -1; };
+
+  /* ---------- 键盘（桌面白送，映射到同一移动矢量） ---------- */
+  const onKeyDown = (e) => {
+    if (e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA') return;
     keys.add(e.code);
-    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight'].includes(e.code)) e.preventDefault();
-  }
-  function onKeyUp(e) { keys.delete(e.code); }
-  function onBlur() { keys.clear(); dragging = false; }
-
-  function look(dx, dy) {
-    if (!enabled) return;
-    euler.y -= dx * CAMERA.lookSensitivity;
-    euler.x -= dy * CAMERA.lookSensitivity;
-    euler.x = MathUtils.clamp(euler.x, -1.35, 1.35);
-    camera.quaternion.setFromEuler(euler);
-  }
-
-  function onPointerDown(e) {
-    if (!enabled || e.button !== 0) return;
-    dragging = true;
-    lastX = e.clientX; lastY = e.clientY;
-    canvas.classList.add('is-dragging');
-    try {
-      canvas.setPointerCapture?.(e.pointerId);
-    } catch { /* capture is optional; drag-to-look still works */ }
-  }
-  // 拖拽模式下的额外灵敏度倍数。
-  //
-  // 为什么需要：指针锁定时鼠标可以无限移动，拖拽模式下鼠标最多走完窗口宽度
-  // （1440px），按基础灵敏度 0.0021 rad/px 只能转 173°，到不了第二圈——
-  // 这就是「只能转 150 度」的原因。
-  // 放大 3.4 倍后，一次满屏拖动 = 约 590°，足够转身。
-  // 两个模式用不同增益，原因不同：
-  //
-  // DRAG_GAIN：按住拖拽。鼠标最多走完窗口宽度（约 1440px），
-  //   按基础灵敏度转不到一圈，所以要放大。3.0 倍刚好够转身。
-  //
-  // FREELOOK_GAIN：免按住模式。因为做了边缘归位，鼠标可以无限移动，
-  //   不需要放大；放大反而会让转向飞起来（这是「灵敏度过高」的根因）。
-  //   1.25 是略高于基础值，转起来跟手又不飘。
-  const DRAG_GAIN = 3.0;
-  const FREELOOK_GAIN = 1.25;
-
-  /* ---------- 免按住转向（freelook） ----------
-   *
-   * 背景：artifact 页面在 iframe 里，父页没给 allow="pointer-lock"，
-   * requestPointerLock 会被浏览器硬拒。所以只能不锁指针地转视角。
-   *
-   * 不锁指针的核心难点是：指针会滑出窗口。滑出去之后
-   *   - pointermove 停止，视角不再响应
-   *   - 指针滑回来时，clientX 和上次记录的 lastX 差很远，
-   *     一进入就产生一个巨大的跳变（"根本没法调整"）
-   *
-   * 解决办法：把「暂停 + 重新基准」做对。
-   *   1. 指针离开窗口（pointerleave / pointerout 到外部）→ 立即暂停，
-   *      后续的移动不再产生 delta。
-   *   2. 指针回到窗口（pointerenter）→ 只更新基准点，不产生 delta，
-   *      并再吞掉紧接着的一次移动（浏览器在归位瞬间会补发一次事件）。
-   *   3. 指针滑到边缘 → 不重置到中心（那样必定错位），而是把基准点
-   *      夹在边缘内侧。这样继续往外推不会转，指针滑回来时也只按
-   *      真正回到窗口内的位移继续转，不会突然甩头。
-   *   4. 长时间没有移动（比如指针在窗口外晃）→ 也视为暂停。
-   */
-  let freeLook = false;
-  const EDGE = 4;          // 边缘内缩，几乎到墙才算「出界」
-  const EDGE_FADE = 80;    // 边缘 80px 内开始衰减，避免撞墙硬停
-  let skipDelta = 0;       // 还要吞掉几次移动的差值
-  let paused = true;       // 暂停时不产生任何转动
-
-  function setFreeLook(on) {
-    freeLook = !!on;
-    paused = !freeLook;    // 开启时先暂停，等第一次真实的进入事件
-    skipDelta = 0;
-    document.body.classList.toggle('is-freelook', freeLook);
-    if (freeLook) {
-      // 进入时以当前指针位置重新建立基准，避免拿旧值算出差值
-      lastX = 0; lastY = 0;
-    }
-  }
-
-  function isFreeLook() { return freeLook; }
-
-  // 暂停/恢复转向。
-  // ESC 时调用 pause()：视角立刻冻结、鼠标恢复可见、可以点 HUD。
-  // 再按 ESC 或点击画面调 resume()：以当前指针位置重建基准，继续转。
-  function pause() {
-    paused = true;
-    skipDelta = 0;
-    document.body.classList.add('is-pointer-free');
-  }
-  function resume() {
-    paused = false;
-    skipDelta = 1;
-    document.body.classList.remove('is-pointer-free');
-  }
-  function isPaused() { return paused; }
-
-  // 真正产生转动
-  function applyLook(dx, dy, gain, atten = 1) {
-    if (!enabled || paused) return;
-    if (atten <= 0.001) return;
-    dx *= atten;
-    dy *= atten;
-    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
-    // 单帧超过 400px 的位移一定不是人手，是归位/切窗口造成的，丢掉
-    if (Math.abs(dx) > 400 || Math.abs(dy) > 400) return;
-    look(dx * gain, dy * gain);
-  }
-
-  function onPointerMove(e) {
-    // 1) 原生指针锁定：最理想，movementX/Y 是纯增量，指针不占位置
-    if (document.pointerLockElement === canvas) {
-      look(e.movementX, e.movementY);
-      return;
-    }
-
-    // 2) 免按住模式：虚拟指针锁定
-    if (freeLook) {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-
-      // 指针已经在窗口外（移出浏览器、切到别的窗口）：
-      // 冻结，并持续把基准点拉到"这一侧的内边缘"，
-      // 这样指针回来时不会因为跨度太大而甩头。
-      if (e.clientX <= 1 || e.clientY <= 1 || e.clientX >= w - 2 || e.clientY >= h - 2) {
-        paused = true;
-        lastX = Math.min(Math.max(e.clientX, EDGE), w - EDGE);
-        lastY = Math.min(Math.max(e.clientY, EDGE), h - EDGE);
-        return;
-      }
-
-      // 从冻结里恢复：第一帧只重建基准
-      if (paused) {
-        paused = false;
-        lastX = e.clientX;
-        lastY = e.clientY;
-        return;
-      }
-
-      if (skipDelta > 0) {
-        skipDelta--;
-        lastX = e.clientX;
-        lastY = e.clientY;
-        return;
-      }
-
-      applyLook(e.clientX - lastX, e.clientY - lastY, FREELOOK_GAIN,
-                edgeAttenuation(e.clientX, e.clientY));
-      lastX = e.clientX;
-      lastY = e.clientY;
-      return;
-    }
-
-    // 3) 按住拖拽
-    if (!dragging) return;
-    applyLook(e.clientX - lastX, e.clientY - lastY, DRAG_GAIN);
-    lastX = e.clientX;
-    lastY = e.clientY;
-  }
-
-  /* 虚拟指针锁定。
-   *
-   * 浏览器没有"把光标限制在元素内"的 API（requestPointerLock 在 iframe 里
-   * 被父页的 allow 属性挡住，用不了）。所以只能软实现：
-   *
-   * 每帧检查指针是否接近边缘。一旦进入边缘区，就用 CSS 的
-   * cursor 位置做不到——但可以在指针真的碰到边缘之前，
-   * 主动把"基准点"前移，让 continue 的位移逐渐衰减为 0，
-   * 同时让指针在视觉上停在边缘内侧。
-   *
-   * 更实用的做法：把边缘区做成"减速带"——
-   * 指针进入边缘 80px 内，转动增益线性衰减到 0。
-   * 这样鼠标撞墙时视角自然停住，而不是继续硬转或突然中断；
-   * 用户往回移，增益恢复，无缝续上。
-   */
-  function edgeAttenuation(x, y) {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    const d = Math.min(x, y, w - x, h - y);
-    if (d > EDGE_FADE) return 1;
-    if (d <= 0) return 0;
-    return d / EDGE_FADE;
-  }
-
-  function onPointerUp(e) {
-    dragging = false;
-    canvas.classList.remove('is-dragging');
-    // releasePointerCapture 在指针未捕获时会抛 InvalidStateError；
-    // 合成点击、指针已经离开容器都会触发，必须包住，不然异常会
-    // 冒进帧循环把后面的事件处理全打断。
-    try {
-      if (canvas.hasPointerCapture?.(e.pointerId)) {
-        canvas.releasePointerCapture(e.pointerId);
-      }
-    } catch { /* 指针从未被捕获 */ }
-  }
-
-  // 请求指针锁定。
-  //
-  // 三道浏览器限制，全踩过：
-  //  1. requestPointerLock 必须在「用户手势的同步调用栈」里调用。
-  //     以前在 setTimeout / Promise.then 里重试过——永远不会成功，
-  //     因为那一刻已经没有用户激活状态了。所以这里绝不异步重试。
-  //  2. ESC 退出后有约 1 秒冷却，期间请求会被静默拒绝。处理方式是
-  //     立刻尝试、失败就告诉用户「再点一次」，而不是偷偷排队等。
-  //  3. 有的浏览器返回 Promise，有的返回 undefined，两种都要接住。
-  let lastErrorAt = 0;
-
-  function lock() {
-    if (document.pointerLockElement === canvas) return;
-    let result;
-    try {
-      result = canvas.requestPointerLock?.();
-    } catch (err) {
-      reportLockError(err);
-      return;
-    }
-    if (result && typeof result.then === 'function') {
-      result.catch(reportLockError);
-    }
-  }
-
-  function reportLockError(err) {
-    const now = performance.now();
-    // 同一秒内只报一次，避免连点刷屏
-    if (now - lastErrorAt < 1000) return;
-    lastErrorAt = now;
-    const name = err?.name || '';
-    if (name === 'SecurityError' || /gesture/i.test(String(err?.message || ''))) {
-      console.warn('[pointerlock] 需要用户手势，请再点一次画面');
-    } else {
-      console.warn('[pointerlock] 锁定失败：', err?.message || err);
-    }
-  }
-
-  function unlock() {
-    if (document.pointerLockElement === canvas) document.exitPointerLock?.();
-  }
-
+  };
+  const onKeyUp = (e) => keys.delete(e.code);
+  const onBlur = () => keys.clear();
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
-  canvas.addEventListener('pointerdown', onPointerDown);
-  canvas.addEventListener('pointermove', onPointerMove);
-  canvas.addEventListener('pointerup', onPointerUp);
-  canvas.addEventListener('pointercancel', onPointerUp);
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onUp);
+  joyBase.addEventListener('pointerdown', onJoyDown);
+  window.addEventListener('pointermove', onJoyMove);
+  window.addEventListener('pointerup', onJoyUp);
+  window.addEventListener('pointercancel', onJoyUp);
 
-  let moveOverride = null;
-  // 触屏方向键的状态累加器：setMoveOverride 只反映「某方向刚被按下/松开」，
-  // 多方向同时按住要能叠加（斜走），松开一个不影响其余。
-  const touchMove = { x: 0, z: 0 };
+  /* ---------- 每帧更新 ---------- */
+  new Vector3();
+  function update(dt) {
+    // 输入合成：键盘 + 摇杆
+    let f = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+    let r = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+    f += -joy.y;   // 摇杆上推 = 前进
+    r += joy.x;
+    const mag = Math.hypot(f, r);
+    if (mag > 1) { f /= mag; r /= mag; }
+
+    // 相机相对化身的角度决定移动方向（推杆方向即屏幕方向）
+    const camYaw = heading + orbitYaw;
+    const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
+    const speed = CAMERA.walkSpeed * 1.05;
+    const tx = (-sin * f + cos * r) * speed;
+    const tz = (-cos * f - sin * r) * speed;
+
+    const blend = 1 - Math.exp(-dt * 12);
+    velocity.x = MathUtils.lerp(velocity.x, tx, blend);
+    velocity.z = MathUtils.lerp(velocity.z, tz, blend);
+    moveAxis('x', velocity.x * dt);
+    moveAxis('z', velocity.z * dt);
+
+    // 移动时化身面朝移动方向（只影响模型，不影响相机）
+    const sp = Math.hypot(velocity.x, velocity.z);
+    if (sp > 0.4) {
+      const targetHeading = Math.atan2(-velocity.x, -velocity.z);
+      let d = targetHeading - heading;
+      while (d > Math.PI) d -= TAU;
+      while (d < -Math.PI) d += TAU;
+      heading += d * Math.min(1, dt * 8);
+    }
+
+    // 化身小球呼吸起伏
+    body.position.y = 0.9 + Math.sin(performance.now() * 0.002) * 0.03;
+
+    // 相机：化身 + 球坐标偏移，带平滑
+    const cy = Math.cos(orbitPitch), sy = Math.sin(orbitPitch);
+    camPos.set(
+      position.x + Math.sin(camYaw) * cy * camDistance,
+      1.2 + sy * camDistance,
+      position.z + Math.cos(camYaw) * cy * camDistance,
+    );
+    camera.position.lerp(camPos, 1 - Math.exp(-dt * 8));
+    lookTarget.set(position.x, 1.0, position.z);
+    camera.lookAt(lookTarget);
+
+    ringMat.opacity = 0.28 + 0.14 * Math.sin(performance.now() * 0.003);
+  }
+
+  const TAU = Math.PI * 2;
+
   return {
-    position,
-    camera,
-    lock,
-    unlock,
-    setEnabled(value) { enabled = value; if (!enabled) keys.clear(); },
-    setFreeLook,
-    isFreeLook,
-    pause,
-    resume,
-    isPaused,
-    setMoveOverride(dir, active) {
-      const delta = active ? 1 : -1;
-      if (dir === 'forward') touchMove.z += delta;
-      else if (dir === 'back') touchMove.z -= delta;
-      else if (dir === 'right') touchMove.x += delta;
-      else if (dir === 'left') touchMove.x -= delta;
-      touchMove.x = Math.max(-1, Math.min(1, touchMove.x));
-      touchMove.z = Math.max(-1, Math.min(1, touchMove.z));
-      moveOverride = { x: touchMove.x, z: touchMove.z };
-    },
-    // 统一以相机欧拉角为准：reset 传进来的 y 直接就是 euler.y，
-    // 场景契约里的「0 = 看向 +Z」在创建控制器时已经换算过一次（见构造函数）。
-    reset(p, y) {
-      position.set(...p);
-      euler.set(0, Number.isFinite(y) ? y : euler.y, 0, 'YXZ');
-      camera.position.copy(position);
-      camera.quaternion.setFromEuler(euler);
+    group,
+    position,          // 化身世界坐标（y=0 平面）——听者与音频系统用这个
+    update,
+    setEnabled(v) { enabled = v; if (!v) keys.clear(); },
+    // 兼容旧接口：main.js 的导览 reset 用它
+    reset(p, _y) {
+      position.set(p[0], 0, p[2]);
       velocity.set(0, 0, 0);
     },
-    update(dt) {
-      if (!enabled) return;
-      const forward = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0) + (moveOverride?.z || 0);
-      const strafe = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) + (moveOverride?.x || 0);
-      const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? CAMERA.runSpeed : CAMERA.walkSpeed;
-      const length = Math.hypot(forward, strafe) || 1;
-      const sin = Math.sin(euler.y), cos = Math.cos(euler.y);
-      const targetX = (-sin * forward + cos * strafe) / length * speed;
-      const targetZ = (-cos * forward - sin * strafe) / length * speed;
-      const blend = 1 - Math.exp(-dt * 13);
-      velocity.x = MathUtils.lerp(velocity.x, targetX, blend);
-      velocity.z = MathUtils.lerp(velocity.z, targetZ, blend);
-      moveAxis('x', velocity.x * dt);
-      moveAxis('z', velocity.z * dt);
-      position.y = spawn[1];
-      camera.position.copy(position);
-    },
+    lock() {},
+    unlock() {},
+    pause() {},
+    resume() {},
+    isFreeLook: () => true,
+    isPaused: () => false,
     dispose() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
-      canvas.removeEventListener('pointerdown', onPointerDown);
-      canvas.removeEventListener('pointermove', onPointerMove);
-      canvas.removeEventListener('pointerup', onPointerUp);
-      canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('pointerdown', onDown);
+      canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onUp);
+      joyBase.removeEventListener('pointerdown', onJoyDown);
+      window.removeEventListener('pointermove', onJoyMove);
+      window.removeEventListener('pointerup', onJoyUp);
+      window.removeEventListener('pointercancel', onJoyUp);
+      joyBase.remove();
     },
   };
 }
@@ -46493,10 +46778,10 @@ function createOrbitAudio({ getCtx, getMasterGain, onStatus }) {
 
   // 参数（HUD 可改）
   let enabled = false;
-  let speed = 0.35;           // 圈/秒基数
+  let speed = 0.5;            // 圈/秒基数
   let pathMode = 'lissajous'; // 'circle' | 'lissajous'
   let dualSource = false;
-  let radius = 2.6;           // 环绕半径（相对听者）
+  let radius = 3.2;           // 环绕半径（相对听者/化身）
 
   // 运行相位
   let phase = 0;
@@ -46573,11 +46858,14 @@ function createOrbitAudio({ getCtx, getMasterGain, onStatus }) {
     // 位置 = 听者 + 路径偏移（音源绕「人」转，不是绕房间中心）
     const ax = listenerPos.x + posA.x;
     const az = listenerPos.z + posA.z;
-    posA.y = 1.7 + Math.sin(phase * speed * TAU * 0.5) * 0.4;   // 轻微起伏
+    posA.y = 1.7 + Math.sin(phase * speed * TAU * 0.5) * 0.8;   // 明显起伏，环绕立体化
     if (pannerA) {
-      pannerA.positionX.value = ax;
-      pannerA.positionY.value = posA.y;
-      pannerA.positionZ.value = az;
+      // AudioParam 平滑插值：直接 .value 赋值会逐帧跳变，
+      // HRTF 在跳变瞬间产生爆音/梳状滤波——8D「不明显」的技术根因之一。
+      // 时间常数 0.05s：比帧间隔长（平滑），比绕圈周期短（不失真）。
+      pannerA.positionX.setTargetAtTime(ax, ctx.currentTime, 0.05);
+      pannerA.positionY.setTargetAtTime(posA.y, ctx.currentTime, 0.05);
+      pannerA.positionZ.setTargetAtTime(az, ctx.currentTime, 0.05);
     }
     if (orbA) {
       orbA.position.set(ax, posA.y, az);
@@ -46590,9 +46878,9 @@ function createOrbitAudio({ getCtx, getMasterGain, onStatus }) {
       posB.x = listenerPos.x + Math.cos(a) * radius;
       posB.z = listenerPos.z + Math.sin(a) * radius;
       posB.y = 1.7 - Math.sin(phase * speed * TAU * 0.5) * 0.4;
-      pannerB.positionX.value = posB.x;
-      pannerB.positionY.value = posB.y;
-      pannerB.positionZ.value = posB.z;
+      pannerB.positionX.setTargetAtTime(posB.x, ctx.currentTime, 0.05);
+      pannerB.positionY.setTargetAtTime(posB.y, ctx.currentTime, 0.05);
+      pannerB.positionZ.setTargetAtTime(posB.z, ctx.currentTime, 0.05);
       if (orbB) { orbB.position.set(posB.x, posB.y, posB.z); orbB.visible = true; }
     } else if (orbB) {
       orbB.visible = false;
@@ -46634,6 +46922,164 @@ function createOrbitAudio({ getCtx, getMasterGain, onStatus }) {
       gainA?.disconnect(); gainB?.disconnect();
     },
   };
+}
+
+/* ============================================================
+   声音路径可视化
+   ============================================================
+
+   从化身（声源）出发的光束：
+     · 1 条直达光束：化身 → 听者（相机方向的声音）
+     · N 条分区弧线：化身 → 各分区中心，亮度 = 该分区实时权重
+       （走到哪个区，那区的光束就亮——「声音在往哪里弹」一眼看懂）
+
+   材质全部 AdditiveBlending + 低透明度（默认 0.2），
+   只做发光不做遮挡，不抢场景。透明度与开关由 HUD 控制。
+   ============================================================ */
+
+function createSoundVis(scene, zones, getAvatarPos, getCameraPos) {
+  const group = new Group();
+  group.userData.noOutline = true;
+  group.visible = false;          // 开关默认关
+  let opacity = 0.2;
+
+  // 直达光束：化身 → 相机
+  const directGeo = new BufferGeometry().setFromPoints([
+    new Vector3(), new Vector3(),
+  ]);
+  const directMat = new LineBasicMaterial({
+    color: 0xffe8b8, transparent: true, opacity,
+    blending: AdditiveBlending, depthWrite: false, toneMapped: false,
+  });
+  const directLine = new Line(directGeo, directMat);
+  directLine.frustumCulled = false;
+  group.add(directLine);
+
+  // 分区弧线：每区一条弯曲光束（二次贝塞尔，控制点抬向墙面方向）
+  const zoneLines = zones.map((z) => {
+    const geo = new BufferGeometry().setFromPoints(
+      new QuadraticBezierCurve3(
+        new Vector3(), new Vector3(), new Vector3(),
+      ).getPoints(24),
+    );
+    const mat = new LineBasicMaterial({
+      color: 0x7fd8e8, transparent: true, opacity: 0.05,
+      blending: AdditiveBlending, depthWrite: false, toneMapped: false,
+    });
+    const line = new Line(geo, mat);
+    line.frustumCulled = false;
+    group.add(line);
+    return { line, mat, zone: z };
+  });
+
+  scene.add(group);
+
+  const _a = new Vector3();
+  const _b = new Vector3();
+  const _mid = new Vector3();
+
+  function update(weights) {
+    if (!group.visible) return;
+    const ap = getAvatarPos();
+    const cp = getCameraPos();
+
+    // 直达束
+    _a.set(ap.x, 1.5, ap.z);
+    _b.copy(cp);
+    const pos = directGeo.attributes.position;
+    pos.setXYZ(0, _a.x, _a.y, _a.z);
+    pos.setXYZ(1, _b.x, _b.y, _b.z);
+    pos.needsUpdate = true;
+    directMat.opacity = opacity;
+
+    // 分区弧线：亮度跟权重走
+    for (const { line, mat, zone } of zoneLines) {
+      const w = weights?.[zone.id] ?? 0;
+      mat.opacity = opacity * Math.min(1.6, w * 2.2);   // 权重放大，弱区也隐约可见
+      if (mat.opacity < 0.005) { line.visible = false; continue; }
+      line.visible = true;
+      _a.set(ap.x, 1.5, ap.z);
+      _b.set(zone.position[0], 1.6, zone.position[2]);
+      // 控制点：中点抬高 1.6m，弧线从头顶弯过去
+      _mid.copy(_a).add(_b).multiplyScalar(0.5);
+      _mid.y += 1.6;
+      const curve = new QuadraticBezierCurve3(_a.clone(), _mid.clone(), _b.clone());
+      const pts = curve.getPoints(24);
+      const attr = line.geometry.attributes.position;
+      for (let i = 0; i < pts.length; i++) {
+        attr.setXYZ(i, pts[i].x, pts[i].y, pts[i].z);
+      }
+      attr.needsUpdate = true;
+    }
+  }
+
+  return {
+    update,
+    setVisible(v) { group.visible = v; },
+    setOpacity(v) { opacity = Math.max(0.02, Math.min(1, v)); },
+    get visible() { return group.visible; },
+    dispose() {
+      scene.remove(group);
+      zoneLines.forEach((z) => z.line.geometry.dispose());
+    },
+  };
+}
+
+/* ============================================================
+   用户音乐本地记忆（IndexedDB）
+   ============================================================
+
+   上传的音乐存浏览器本地数据库：每个访客自己的设备各存各的，
+   服务器（GitHub Pages）零存储、零带宽、零风险。下次打开
+   自动恢复，直到用户清浏览器数据。
+
+   配额：IndexedDB 一般给 500MB+，一首歌几 MB 毫无压力。
+   ============================================================ */
+
+const DB_NAME = 'acoustic-space-music';
+const STORE = 'tracks';
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    if (!('indexedDB' in window)) { reject(new Error('无 IndexedDB')); return; }
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(STORE)) {
+        req.result.createObjectStore(STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveTrack(name, arrayBuffer) {
+  try {
+    const db = await openDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).put({ name, data: arrayBuffer, savedAt: Date.now() }, 'last');
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    return true;
+  } catch {
+    return false;   // 隐私模式/配额满：静默降级为「不记住」
+  }
+}
+
+async function loadTrack() {
+  try {
+    const db = await openDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readonly');
+      const req = tx.objectStore(STORE).get('last');
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
 }
 
 /* 音效空间 · 音频引擎（Web Audio，不依赖 three.js）
@@ -48054,8 +48500,39 @@ function createHUD(root, callbacks = {}) {
     if (typeof cb.onOrbitDual === 'function') cb.onOrbitDual(next);
   });
 
-  topRight.append(sceneBtn, helpBtn, fsBtn);
+  // 声束可视化：独立开关（所有场景可用）+ 长面板滑杆
+  const visBtn = el('button', 'hud-btn hud-vis-btn', '声束');
+  visBtn.type = 'button';
+  visBtn.setAttribute('aria-label', '声音路径可视化');
+  visBtn.title = '声音路径可视化';
+
+  const visPanel = el('div', 'hud-panel hud-panel--vis');
+  const visRow = el('div', 'hud-orbit-row');
+  visRow.append(el('span', 'hud-orbit-name', '透明度'));
+  const visOpacity = el('input', 'hud-orbit-speed');
+  visOpacity.type = 'range';
+  visOpacity.min = '0.02';
+  visOpacity.max = '0.8';
+  visOpacity.step = '0.02';
+  visOpacity.value = '0.2';
+  visRow.append(visOpacity);
+  visPanel.append(visRow);
+  visPanel.hidden = true;   // 点「声束」才展开
+
+  on(visBtn, 'click', (e) => {
+    e.currentTarget.blur();
+    const next = !visBtn.classList.contains('is-active');
+    visBtn.classList.toggle('is-active', next);
+    visPanel.hidden = !next;
+    if (typeof cb.onVisToggle === 'function') cb.onVisToggle(next);
+  });
+  on(visOpacity, 'input', () => {
+    if (typeof cb.onVisOpacity === 'function') cb.onVisOpacity(Number(visOpacity.value));
+  });
+
+  topRight.append(visBtn, sceneBtn, helpBtn, fsBtn);
   topRight.append(sceneMenu);
+  topRight.append(visPanel);
   topRight.append(orbitPanel);
 
   // ---------- 准星 ----------
@@ -48747,6 +49224,11 @@ function createHUD(root, callbacks = {}) {
     },
 
     /** 纯听觉模式指示：on 时四角细线框 + 中央提示 */
+    bindVis(handlers) {
+      if (!handlers) return;
+      if (handlers.onToggle) cb.onVisToggle = handlers.onToggle;
+      if (handlers.onOpacity) cb.onVisOpacity = handlers.onOpacity;
+    },
     bindOrbit(handlers) {
       if (!handlers) return;
       if (handlers.onToggle) cb.onOrbitToggle = handlers.onToggle;
@@ -48917,6 +49399,7 @@ let controller = null;   // 第一人称控制器
 let audio = null;
 let ambience = null;     // 空间环境声层
 let orbit = null;        // 8D 环绕音源（星环厅主角，任意场景可用）
+let soundVis = null;     // 声音路径可视化（开关+透明度由 HUD 控制）
 let started = false;
 let activeZone = '';
 let elapsed = 0;
@@ -49039,8 +49522,11 @@ const hud = createHUD(document.querySelector('#hud'), {
     if (!audio) return;
     try {
       hud.setStatus(`正在载入 ${file.name}`);
+      const buf = await file.arrayBuffer();
       await audio.loadUserFile(file);
-      hud.setStatus(file.name, 'ok');
+      hud.setStatus(`${file.name} · 已记住（下次打开自动恢复）`, 'ok');
+      // 本地记住：存访客自己的 IndexedDB，服务器零占用
+      saveTrack(file.name, buf);
     } catch (e) { hud.showError(`音乐载入失败：${e.message}`); }
   },
   onMove: (direction, active) => controller?.setMoveOverride(direction, active),
@@ -49103,11 +49589,18 @@ function mountScene(entry) {
   }[entry.id] || { x: 10, y: 8, z: 20, n: 150 };
   dust = createDust(scene, dustBox.n, dustBox);
 
-  controller = createController(canvas, camera, authored.colliders, authored.spawn, authored.yaw);
+  if (soundVis) { soundVis.dispose(); soundVis = null; }
+  controller = createAvatar(canvas, camera, authored.colliders, authored.spawn, authored.yaw);
   controller.setEnabled(started);
+  // 化身放进场景图（发光小球 + 底环）
+  authored.group.add(controller.group);
 
   hud.setSubtitle(entry.subtitle, entry.id);
   hud.setZones(authored.zones.map((z) => ({ id: z.id, label: z.label })));
+  // 声音可视化：随场景重建（分区不同弧线不同）
+  soundVis = createSoundVis(scene, authored.zones,
+    () => controller.position,
+    () => camera.position);
   hud.setWeights({});
   activeZone = '';
 }
@@ -49178,13 +49671,28 @@ async function start() {
         onDual: (b) => orbit?.setParams({ newDual: b }),
         get: () => orbit?.enabled ?? false,
       });
-      // HUD 的按钮回调走 cb.*，key 是 onOrbit*，补一层映射
-      const oh = hud;
+      // 声束可视化
+      hud.bindVis({
+        onToggle: (on) => soundVis?.setVisible(on),
+        onOpacity: (v) => soundVis?.setOpacity(v),
+      });
     }
     await ambience.loadScene(SCENES[sceneIndex].id, SCENE_AMBIENCE[SCENES[sceneIndex].id] || []);
-    await audio.playDemo();
+    // 上次上传的音乐自动恢复（存在访客本地 IndexedDB）
+    const saved = await loadTrack();
+    if (saved?.data) {
+      try {
+        await audio.loadUserFile(new File([saved.data], saved.name || 'music'));
+        hud.setStatus(`已恢复 ${saved.name} · 建议戴耳机`, 'ok');
+      } catch {
+        await audio.playDemo();
+        hud.setStatus('建议戴上耳机，慢慢走');
+      }
+    } else {
+      await audio.playDemo();
+      hud.setStatus('建议戴上耳机，慢慢走');
+    }
     hud.setPlaying(true);
-    hud.setStatus('建议戴上耳机，慢慢走');
   } catch (e) {
     console.error(e);
     hud.showError(`音频启动失败：${e.message}`);
@@ -49589,15 +50097,19 @@ function frame() {
   }
   if (audio && controller) {
     audio.setListener(controller.position.x, controller.position.z);
-    ambience?.setListener(controller.position.x, controller.position.y, controller.position.z);
+    ambience?.setListener(controller.position.x, 1.5, controller.position.z);
   }
   // 环绕音源：绕听者飞行 + 发光小球跟随。只有挂上音乐源后才动
-  orbit?.update(dt, controller?.position || { x: 0, y: 0, z: 0 },
+  orbit?.update(dt, { x: controller?.position.x ?? 0, y: 1.5, z: controller?.position.z ?? 0 },
     authored?.orbit?.orbA, authored?.orbit?.orbB);
   authored?.update?.(elapsed, dt);
   shafts?.update(elapsed, camera);
   dust?.update(elapsed);
   updateZone();
+  // 声音路径可视化：权重直接用音频引擎的实时值
+  if (soundVis?.visible && audio) {
+    soundVis.update(audio.getState().weights);
+  }
   if (!audioOnly) engine.render(dt, elapsed);
 }
 
@@ -51148,6 +51660,63 @@ body.is-ui-mode::before {
     min-width: 118px;
     padding: 6px 9px 7px;
   }
+}
+
+/* ---------- 虚拟摇杆（第三人称化身） ---------- */
+.avatar-joystick {
+  position: fixed;
+  left: 26px;
+  bottom: 26px;
+  width: 108px;
+  height: 108px;
+  border-radius: 50%;
+  background: rgba(16, 17, 21, .35);
+  border: 1px solid rgba(255, 255, 255, .14);
+  backdrop-filter: blur(10px);
+  z-index: 20;
+  touch-action: none;
+  display: none;   /* 默认隐藏，触屏才显示 */
+}
+.avatar-joystick.is-active {
+  background: rgba(16, 17, 21, .5);
+}
+.avatar-joystick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46px;
+  height: 46px;
+  margin: -23px 0 0 -23px;
+  border-radius: 50%;
+  background: rgba(255, 232, 184, .85);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .5);
+  transition: transform .08s ease-out;
+  pointer-events: none;
+}
+@media (hover: none) and (pointer: coarse) {
+  .avatar-joystick { display: block; }
+}
+/* 触屏模式下 hud 的旧方向键隐藏（摇杆接管） */
+.hud.is-touch .hud-dpad,
+.hud.is-touch .hud-mobile {
+  display: none !important;
+}
+
+/* ---------- 声束可视化面板 ---------- */
+.hud-panel--vis {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(78vw, 260px);
+  padding: 14px 16px;
+  z-index: 30;
+  box-shadow: 0 14px 40px -12px rgba(0, 0, 0, .8);
+}
+.hud-panel--vis[hidden] { display: none; }
+.hud-btn.hud-vis-btn.is-active {
+  background: rgba(217, 199, 168, .18);
+  color: var(--hud-accent);
 }</style>
 </head>
 <body>

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CAMERA } from './core/contract.js';
-import { createController } from './core/controller.js';
+import { createAvatar } from './core/avatar.js';
 import { createRenderer, createLightShafts, createDust } from './core/renderer.js';
 import { buildCathedral } from './scenes/cathedral.js';
 import { buildTunnel } from './scenes/tunnel.js';
@@ -9,6 +9,8 @@ import { buildBedroom } from './scenes/bedroom.js';
 import { buildStudio } from './scenes/studio.js';
 import { buildRing } from './scenes/ring.js';
 import { createOrbitAudio } from './audio/orbit.js';
+import { createSoundVis } from './audio/soundvis.js';
+import { saveTrack, loadTrack } from './audio/memory.js';
 import { createAudioEngine } from './audio/engine.js';
 import { createAmbience } from './audio/ambience.js';
 import { createHUD } from './ui/hud.js';
@@ -86,6 +88,7 @@ let controller = null;   // 第一人称控制器
 let audio = null;
 let ambience = null;     // 空间环境声层
 let orbit = null;        // 8D 环绕音源（星环厅主角，任意场景可用）
+let soundVis = null;     // 声音路径可视化（开关+透明度由 HUD 控制）
 let started = false;
 let activeZone = '';
 let elapsed = 0;
@@ -209,8 +212,11 @@ const hud = createHUD(document.querySelector('#hud'), {
     if (!audio) return;
     try {
       hud.setStatus(`正在载入 ${file.name}`);
+      const buf = await file.arrayBuffer();
       await audio.loadUserFile(file);
-      hud.setStatus(file.name, 'ok');
+      hud.setStatus(`${file.name} · 已记住（下次打开自动恢复）`, 'ok');
+      // 本地记住：存访客自己的 IndexedDB，服务器零占用
+      saveTrack(file.name, buf);
     } catch (e) { hud.showError(`音乐载入失败：${e.message}`); }
   },
   onMove: (direction, active) => controller?.setMoveOverride(direction, active),
@@ -273,11 +279,18 @@ function mountScene(entry) {
   }[entry.id] || { x: 10, y: 8, z: 20, n: 150 };
   dust = createDust(scene, dustBox.n, dustBox);
 
-  controller = createController(canvas, camera, authored.colliders, authored.spawn, authored.yaw);
+  if (soundVis) { soundVis.dispose(); soundVis = null; }
+  controller = createAvatar(canvas, camera, authored.colliders, authored.spawn, authored.yaw);
   controller.setEnabled(started);
+  // 化身放进场景图（发光小球 + 底环）
+  authored.group.add(controller.group);
 
   hud.setSubtitle(entry.subtitle, entry.id);
   hud.setZones(authored.zones.map((z) => ({ id: z.id, label: z.label })));
+  // 声音可视化：随场景重建（分区不同弧线不同）
+  soundVis = createSoundVis(scene, authored.zones,
+    () => controller.position,
+    () => camera.position);
   hud.setWeights({});
   activeZone = '';
 }
@@ -348,13 +361,28 @@ async function start() {
         onDual: (b) => orbit?.setParams({ newDual: b }),
         get: () => orbit?.enabled ?? false,
       });
-      // HUD 的按钮回调走 cb.*，key 是 onOrbit*，补一层映射
-      const oh = hud;
+      // 声束可视化
+      hud.bindVis({
+        onToggle: (on) => soundVis?.setVisible(on),
+        onOpacity: (v) => soundVis?.setOpacity(v),
+      });
     }
     await ambience.loadScene(SCENES[sceneIndex].id, SCENE_AMBIENCE[SCENES[sceneIndex].id] || []);
-    await audio.playDemo();
+    // 上次上传的音乐自动恢复（存在访客本地 IndexedDB）
+    const saved = await loadTrack();
+    if (saved?.data) {
+      try {
+        await audio.loadUserFile(new File([saved.data], saved.name || 'music'));
+        hud.setStatus(`已恢复 ${saved.name} · 建议戴耳机`, 'ok');
+      } catch {
+        await audio.playDemo();
+        hud.setStatus('建议戴上耳机，慢慢走');
+      }
+    } else {
+      await audio.playDemo();
+      hud.setStatus('建议戴上耳机，慢慢走');
+    }
     hud.setPlaying(true);
-    hud.setStatus('建议戴上耳机，慢慢走');
   } catch (e) {
     console.error(e);
     hud.showError(`音频启动失败：${e.message}`);
@@ -777,15 +805,19 @@ function frame() {
   }
   if (audio && controller) {
     audio.setListener(controller.position.x, controller.position.z);
-    ambience?.setListener(controller.position.x, controller.position.y, controller.position.z);
+    ambience?.setListener(controller.position.x, 1.5, controller.position.z);
   }
   // 环绕音源：绕听者飞行 + 发光小球跟随。只有挂上音乐源后才动
-  orbit?.update(dt, controller?.position || { x: 0, y: 0, z: 0 },
+  orbit?.update(dt, { x: controller?.position.x ?? 0, y: 1.5, z: controller?.position.z ?? 0 },
     authored?.orbit?.orbA, authored?.orbit?.orbB);
   authored?.update?.(elapsed, dt);
   shafts?.update(elapsed, camera);
   dust?.update(elapsed);
   updateZone();
+  // 声音路径可视化：权重直接用音频引擎的实时值
+  if (soundVis?.visible && audio) {
+    soundVis.update(audio.getState().weights);
+  }
   if (!audioOnly) engine.render(dt, elapsed);
 }
 

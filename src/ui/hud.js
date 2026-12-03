@@ -222,8 +222,39 @@ export function createHUD(root, callbacks = {}) {
     if (typeof cb.onOrbitDual === 'function') cb.onOrbitDual(next);
   });
 
-  topRight.append(sceneBtn, helpBtn, fsBtn);
+  // 声束可视化：独立开关（所有场景可用）+ 长面板滑杆
+  const visBtn = el('button', 'hud-btn hud-vis-btn', '声束');
+  visBtn.type = 'button';
+  visBtn.setAttribute('aria-label', '声音路径可视化');
+  visBtn.title = '声音路径可视化';
+
+  const visPanel = el('div', 'hud-panel hud-panel--vis');
+  const visRow = el('div', 'hud-orbit-row');
+  visRow.append(el('span', 'hud-orbit-name', '透明度'));
+  const visOpacity = el('input', 'hud-orbit-speed');
+  visOpacity.type = 'range';
+  visOpacity.min = '0.02';
+  visOpacity.max = '0.8';
+  visOpacity.step = '0.02';
+  visOpacity.value = '0.2';
+  visRow.append(visOpacity);
+  visPanel.append(visRow);
+  visPanel.hidden = true;   // 点「声束」才展开
+
+  on(visBtn, 'click', (e) => {
+    e.currentTarget.blur();
+    const next = !visBtn.classList.contains('is-active');
+    visBtn.classList.toggle('is-active', next);
+    visPanel.hidden = !next;
+    if (typeof cb.onVisToggle === 'function') cb.onVisToggle(next);
+  });
+  on(visOpacity, 'input', () => {
+    if (typeof cb.onVisOpacity === 'function') cb.onVisOpacity(Number(visOpacity.value));
+  });
+
+  topRight.append(visBtn, sceneBtn, helpBtn, fsBtn);
   topRight.append(sceneMenu);
+  topRight.append(visPanel);
   topRight.append(orbitPanel);
 
   // ---------- 准星 ----------
@@ -919,6 +950,11 @@ export function createHUD(root, callbacks = {}) {
     },
 
     /** 纯听觉模式指示：on 时四角细线框 + 中央提示 */
+    bindVis(handlers) {
+      if (!handlers) return;
+      if (handlers.onToggle) cb.onVisToggle = handlers.onToggle;
+      if (handlers.onOpacity) cb.onVisOpacity = handlers.onOpacity;
+    },
     bindOrbit(handlers) {
       if (!handlers) return;
       if (handlers.onToggle) cb.onOrbitToggle = handlers.onToggle;
