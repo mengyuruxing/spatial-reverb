@@ -276,7 +276,7 @@ function mountScene(entry) {
   controller = createController(canvas, camera, authored.colliders, authored.spawn, authored.yaw);
   controller.setEnabled(started);
 
-  hud.setSubtitle(entry.subtitle);
+  hud.setSubtitle(entry.subtitle, entry.id);
   hud.setZones(authored.zones.map((z) => ({ id: z.id, label: z.label })));
   hud.setWeights({});
   activeZone = '';

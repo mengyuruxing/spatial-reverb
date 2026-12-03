@@ -48014,8 +48014,18 @@ function createHUD(root, callbacks = {}) {
   orbitBody.append(speedLabel, pathRow, dualRow);
   orbitPanel.append(orbitHead, orbitBody);
   orbitBody.hidden = true;   // 点「环绕」才展开
+  orbitPanel.hidden = true;  // 只有星环厅显示（setOrbitScene 控制）
 
   let orbitOn = false;
+  // 环绕面板只在星环厅展开：其他场景音源没挂飞行路径，控件出来是死的。
+  // hud.setScene 时联动收起/恢复。
+  const setOrbitScene = (sceneId) => {
+    orbitPanel.hidden = sceneId !== 'ring';
+    if (sceneId !== 'ring' && orbitOn) {
+      setOrbitUI(false);
+      if (typeof cb.onOrbitToggle === 'function') cb.onOrbitToggle(false);
+    }
+  };
   const setOrbitUI = (on) => {
     orbitOn = !!on;
     orbitToggle.classList.toggle('is-active', orbitOn);
@@ -48542,11 +48552,23 @@ function createHUD(root, callbacks = {}) {
       return;
     }
     const doc = document;
-    if (!doc.fullscreenElement) {
-      const target = doc.documentElement;
-      if (target.requestFullscreen) target.requestFullscreen();
-    } else if (doc.exitFullscreen) {
-      doc.exitFullscreen();
+    const root = doc.documentElement;
+    // iOS Safari 没有 Element.requestFullscreen（iPhone 上整个 API 都缺席，
+    // 只有 iPad 有）。webkit 前缀也只覆盖部分版本——都不在就用滚动隐藏
+    // 地址栏的退化方案（进入时滚到顶 + scrollTo trick）。
+    const current = doc.fullscreenElement || doc.webkitFullscreenElement || doc.webkitCurrentFullScreenElement;
+    if (current) {
+      if (doc.exitFullscreen) doc.exitFullscreen();
+      else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
+      return;
+    }
+    if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
+    else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen().catch?.(() => {});
+    else {
+      // 退化：最大化视口（iOS Safari 收地址栏）
+      window.scrollTo(0, 1);
+      const meta = document.querySelector('meta[name="viewport"]');
+      if (meta) meta.setAttribute('content', 'width=device-width, initial-scale=1.0, viewport-fit=cover, minimal-ui');
     }
   };
 
@@ -48556,7 +48578,7 @@ function createHUD(root, callbacks = {}) {
   });
 
   on(document, 'fullscreenchange', () => {
-    const isFullscreen = !!document.fullscreenElement;
+    const isFullscreen = !!(document.fullscreenElement || document.webkitFullscreenElement);
     fsBtn.classList.toggle('is-active', isFullscreen);
     fsBtn.setAttribute('aria-label', isFullscreen ? '退出全屏' : '切换全屏');
   });
@@ -48657,8 +48679,9 @@ function createHUD(root, callbacks = {}) {
     },
 
     /** 副标题（场景名） */
-    setSubtitle(text) {
+    setSubtitle(text, sceneId) {
       subtitle.textContent = text == null ? '' : String(text);
+      if (sceneId !== undefined) setOrbitScene(sceneId);
     },
 
     /** 返回一个 Promise：黑场完全遮住后 resolve。切换场景时先 await 它。 */
@@ -49083,7 +49106,7 @@ function mountScene(entry) {
   controller = createController(canvas, camera, authored.colliders, authored.spawn, authored.yaw);
   controller.setEnabled(started);
 
-  hud.setSubtitle(entry.subtitle);
+  hud.setSubtitle(entry.subtitle, entry.id);
   hud.setZones(authored.zones.map((z) => ({ id: z.id, label: z.label })));
   hud.setWeights({});
   activeZone = '';
@@ -51044,6 +51067,87 @@ body.is-ui-mode::before {
 .hud-btn.hud-orbit-toggle.is-active {
   background: rgba(217,199,168,.18);
   color: var(--hud-accent);
+}
+
+
+/* ---------- 触屏窄屏：工具区压缩与环绕面板浮层化 ---------- */
+
+/* 环绕面板：默认收成一个小按钮，展开变居中浮层，不挤工具条 */
+.hud-panel--orbit {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 168px;
+}
+
+/* 触屏设备 / 窄屏共用的压缩布局 */
+.hud.is-touch .hud-panel--tools {
+  gap: 6px;
+  padding: 4px;
+  max-width: calc(100vw - 2 * var(--hud-gap));
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.hud.is-touch .hud-panel--tools .hud-btn {
+  padding: 5px 9px;
+  font-size: 11px;
+  min-height: 30px;
+}
+
+.hud.is-touch .hud-panel--title {
+  max-width: 46vw;
+  padding: 8px 12px;
+}
+
+.hud.is-touch .hud-status {
+  display: none;   /* 手机上状态行让位，Zone 面板还留着分区信息 */
+}
+
+/* 环绕面板在触屏上：固定居中浮层，展开时不推挤其他控件 */
+.hud.is-touch .hud-panel--orbit {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(78vw, 300px);
+  padding: 14px 16px;
+  z-index: 30;
+  box-shadow: 0 14px 40px -12px rgba(0, 0, 0, .8);
+}
+
+.hud.is-touch .hud-panel--orbit[hidden] {
+  display: none;
+}
+
+/* 触屏上的速度滑杆加大触区 */
+.hud.is-touch .hud-orbit-speed {
+  width: 120px;
+  height: 26px;
+}
+
+.hud.is-touch .hud-btn.hud-orbit-path,
+.hud.is-touch .hud-btn.hud-orbit-dual,
+.hud.is-touch .hud-btn.hud-orbit-toggle {
+  padding: 8px 14px;
+  font-size: 12px;
+  min-height: 34px;
+}
+
+/* 矮屏横屏（手机横过来玩）：标题进一步收缩 */
+@media (max-height: 500px) and (max-width: 760px) {
+  .hud.is-touch .hud-panel--title {
+    max-width: 38vw;
+    padding: 6px 10px;
+  }
+
+  .hud.is-touch .hud-panel--zone {
+    top: auto;
+    bottom: calc(var(--hud-gap) + 86px);
+    min-width: 118px;
+    padding: 6px 9px 7px;
+  }
 }</style>
 </head>
 <body>

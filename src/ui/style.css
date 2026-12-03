@@ -1413,3 +1413,84 @@ body.is-ui-mode::before {
   background: rgba(217,199,168,.18);
   color: var(--hud-accent);
 }
+
+
+/* ---------- 触屏窄屏：工具区压缩与环绕面板浮层化 ---------- */
+
+/* 环绕面板：默认收成一个小按钮，展开变居中浮层，不挤工具条 */
+.hud-panel--orbit {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 168px;
+}
+
+/* 触屏设备 / 窄屏共用的压缩布局 */
+.hud.is-touch .hud-panel--tools {
+  gap: 6px;
+  padding: 4px;
+  max-width: calc(100vw - 2 * var(--hud-gap));
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.hud.is-touch .hud-panel--tools .hud-btn {
+  padding: 5px 9px;
+  font-size: 11px;
+  min-height: 30px;
+}
+
+.hud.is-touch .hud-panel--title {
+  max-width: 46vw;
+  padding: 8px 12px;
+}
+
+.hud.is-touch .hud-status {
+  display: none;   /* 手机上状态行让位，Zone 面板还留着分区信息 */
+}
+
+/* 环绕面板在触屏上：固定居中浮层，展开时不推挤其他控件 */
+.hud.is-touch .hud-panel--orbit {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(78vw, 300px);
+  padding: 14px 16px;
+  z-index: 30;
+  box-shadow: 0 14px 40px -12px rgba(0, 0, 0, .8);
+}
+
+.hud.is-touch .hud-panel--orbit[hidden] {
+  display: none;
+}
+
+/* 触屏上的速度滑杆加大触区 */
+.hud.is-touch .hud-orbit-speed {
+  width: 120px;
+  height: 26px;
+}
+
+.hud.is-touch .hud-btn.hud-orbit-path,
+.hud.is-touch .hud-btn.hud-orbit-dual,
+.hud.is-touch .hud-btn.hud-orbit-toggle {
+  padding: 8px 14px;
+  font-size: 12px;
+  min-height: 34px;
+}
+
+/* 矮屏横屏（手机横过来玩）：标题进一步收缩 */
+@media (max-height: 500px) and (max-width: 760px) {
+  .hud.is-touch .hud-panel--title {
+    max-width: 38vw;
+    padding: 6px 10px;
+  }
+
+  .hud.is-touch .hud-panel--zone {
+    top: auto;
+    bottom: calc(var(--hud-gap) + 86px);
+    min-width: 118px;
+    padding: 6px 9px 7px;
+  }
+}

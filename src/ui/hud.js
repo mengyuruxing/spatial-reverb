@@ -182,8 +182,18 @@ export function createHUD(root, callbacks = {}) {
   orbitBody.append(speedLabel, pathRow, dualRow);
   orbitPanel.append(orbitHead, orbitBody);
   orbitBody.hidden = true;   // 点「环绕」才展开
+  orbitPanel.hidden = true;  // 只有星环厅显示（setOrbitScene 控制）
 
   let orbitOn = false;
+  // 环绕面板只在星环厅展开：其他场景音源没挂飞行路径，控件出来是死的。
+  // hud.setScene 时联动收起/恢复。
+  const setOrbitScene = (sceneId) => {
+    orbitPanel.hidden = sceneId !== 'ring';
+    if (sceneId !== 'ring' && orbitOn) {
+      setOrbitUI(false);
+      if (typeof cb.onOrbitToggle === 'function') cb.onOrbitToggle(false);
+    }
+  };
   const setOrbitUI = (on) => {
     orbitOn = !!on;
     orbitToggle.classList.toggle('is-active', orbitOn);
@@ -714,11 +724,23 @@ export function createHUD(root, callbacks = {}) {
       return;
     }
     const doc = document;
-    if (!doc.fullscreenElement) {
-      const target = doc.documentElement;
-      if (target.requestFullscreen) target.requestFullscreen();
-    } else if (doc.exitFullscreen) {
-      doc.exitFullscreen();
+    const root = doc.documentElement;
+    // iOS Safari 没有 Element.requestFullscreen（iPhone 上整个 API 都缺席，
+    // 只有 iPad 有）。webkit 前缀也只覆盖部分版本——都不在就用滚动隐藏
+    // 地址栏的退化方案（进入时滚到顶 + scrollTo trick）。
+    const current = doc.fullscreenElement || doc.webkitFullscreenElement || doc.webkitCurrentFullScreenElement;
+    if (current) {
+      if (doc.exitFullscreen) doc.exitFullscreen();
+      else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
+      return;
+    }
+    if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
+    else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen().catch?.(() => {});
+    else {
+      // 退化：最大化视口（iOS Safari 收地址栏）
+      window.scrollTo(0, 1);
+      const meta = document.querySelector('meta[name="viewport"]');
+      if (meta) meta.setAttribute('content', 'width=device-width, initial-scale=1.0, viewport-fit=cover, minimal-ui');
     }
   };
 
@@ -728,7 +750,7 @@ export function createHUD(root, callbacks = {}) {
   });
 
   on(document, 'fullscreenchange', () => {
-    const isFullscreen = !!document.fullscreenElement;
+    const isFullscreen = !!(document.fullscreenElement || document.webkitFullscreenElement);
     fsBtn.classList.toggle('is-active', isFullscreen);
     fsBtn.setAttribute('aria-label', isFullscreen ? '退出全屏' : '切换全屏');
   });
@@ -829,8 +851,9 @@ export function createHUD(root, callbacks = {}) {
     },
 
     /** 副标题（场景名） */
-    setSubtitle(text) {
+    setSubtitle(text, sceneId) {
       subtitle.textContent = text == null ? '' : String(text);
+      if (sceneId !== undefined) setOrbitScene(sceneId);
     },
 
     /** 返回一个 Promise：黑场完全遮住后 resolve。切换场景时先 await 它。 */
