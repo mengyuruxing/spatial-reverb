@@ -44108,6 +44108,10 @@ function buildTunnel() {
   // 两端封墙的碰撞，但不封住通路（走廊尽头能走到开口处）
   addBox(-HALF_W, HALF_W, Z_FAR - 1.2, Z_FAR - 0.1);
   addBox(-HALF_W, HALF_W, Z_NEAR + 0.1, Z_NEAR + 1.2);
+  // 两侧拱壳轴向碰撞兜底：原来只挡下半墙（SPRING_Y 以下的 x=±HALF_W），
+  // 玩家沿对角线走向角落时能从拱壳方向绕出。整个断面全部封住。
+  addBox(-HALF_W - 0.6, -HALF_W, Z_FAR - 1, Z_NEAR + 1);
+  addBox(HALF_W, HALF_W + 0.6, Z_FAR - 1, Z_NEAR + 1);
 
   /* ---------- 悬挂标牌 ---------- */
   // 一块印着出口方向的牌子，中段和入口各一块
@@ -44462,6 +44466,8 @@ function buildBathroom() {
   back.position.set(0, H$1 / 2, -D$1 / 2);
   back.receiveShadow = true;
   group.add(back);
+  // 后墙碰撞：原来只有两侧和前墙，后墙是空的，玩家能直接走出地图
+  addBox(-W$1 / 2 - 0.5, W$1 / 2 + 0.5, -D$1 / 2 - 0.5, -D$1 / 2);
 
   for (const side of [-1, 1]) {
     const w = new Mesh(new PlaneGeometry(D$1, H$1), mSideTile);
@@ -45183,6 +45189,8 @@ function buildBedroom() {
   back.position.set(0, H / 2, -D / 2);
   back.receiveShadow = true;
   group.add(back);
+  // 后墙碰撞：原来漏了，玩家能穿过后墙走出地图
+  addBox(-W / 2 - 0.5, W / 2 + 0.5, -D / 2 - 0.5, -D / 2);
 
   // 两侧墙
   for (const side of [-1, 1]) {
@@ -46482,12 +46490,33 @@ async function createAudioEngine({ sceneId: initialSceneId = 'cathedral', onStat
       const conv = ctx.createConvolver();
       conv.normalize = false; // 关键：默认 true 会把湿声压掉几十倍
       conv.buffer = irBuffers[z.id];
-      const g = ctx.createGain();
-      g.gain.value = 0;
-      sourceBus.connect(conv);
-      conv.connect(g);
-      g.connect(masterGain);
-      wetGains.push(g);
+      // hfRatio 音色整形： zones.json 里的高频/低频 RT 比是人耳对「房间
+      // 观感」最敏感的维度（audit §4.2）。浴室釉面砖 hf≈1.0 高频亮，
+      // 卧室织物 hf≈0.7 高频闷——加一个 shelf 滤波把这个差异放大到
+      // 可闻级，不然两个小房间的湿声听感几乎一样。
+      const def = zonesJson?.[sceneId]?.zones?.find((d) => d.name === z.id);
+      const hf = def?.hfRatio;
+      if (Number.isFinite(hf)) {
+        const shelf = ctx.createBiquadFilter();
+        shelf.type = 'highshelf';
+        shelf.frequency.value = 2000;
+        // hf=1.0 → +6dB，hf=0.6 → -6dB，线性映射并夹到 ±8dB
+        shelf.gain.value = Math.max(-8, Math.min(8, (hf - 0.8) * 30));
+        const g = ctx.createGain();
+        g.gain.value = 0;
+        sourceBus.connect(conv);
+        conv.connect(shelf);
+        shelf.connect(g);
+        g.connect(masterGain);
+        wetGains.push(g);
+      } else {
+        const g = ctx.createGain();
+        g.gain.value = 0;
+        sourceBus.connect(conv);
+        conv.connect(g);
+        g.connect(masterGain);
+        wetGains.push(g);
+      }
     }
   }
 
@@ -47096,6 +47125,17 @@ function createHUD(root, callbacks = {}) {
 
   const mobileLook = el('div', 'hud-mobile-look', '在画面空白处拖动可转动视角');
   mobile.append(mobileNote, dpad, mobileLook);
+
+  // 「建议使用桌面浏览器」提示条：只给进来最初 8 秒看，之后淡出。
+  // 原来常驻漂浮在画面正中，非常影响观感。
+  mobileNote.classList.add('is-visible');
+  setTimeout(() => {
+    mobileNote.classList.add('is-fading');
+    setTimeout(() => {
+      mobileNote.classList.remove('is-visible', 'is-fading');
+      mobileNote.classList.add('is-gone');
+    }, 900);
+  }, 8000);
 
   // 竖屏引导：手机竖屏时盖一层「请横屏」提示（体验设计就是横屏第一人称，
   // 竖屏视野太窄）。横屏或桌面自动消失。不强制旋转——浏览器没这个权限。
@@ -49758,6 +49798,28 @@ body.is-ui-mode::before {
   font-size: 12px;
   letter-spacing: 0.14em;
   color: var(--hud-ink);
+}
+
+/* mobile 提示条自动淡出 */
+.hud-mobile-note {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.9s ease, visibility 0s linear 0.9s;
+}
+
+.hud-mobile-note.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.9s ease, visibility 0s linear 0s;
+}
+
+.hud-mobile-note.is-fading {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.hud-mobile-note.is-gone {
+  display: none;
 }</style>
 </head>
 <body>

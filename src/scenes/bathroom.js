@@ -269,6 +269,8 @@ export function buildBathroom() {
   back.position.set(0, H / 2, -D / 2);
   back.receiveShadow = true;
   group.add(back);
+  // 后墙碰撞：原来只有两侧和前墙，后墙是空的，玩家能直接走出地图
+  addBox(-W / 2 - 0.5, W / 2 + 0.5, -D / 2 - 0.5, -D / 2);
 
   for (const side of [-1, 1]) {
     const w = new THREE.Mesh(new THREE.PlaneGeometry(D, H), mSideTile);

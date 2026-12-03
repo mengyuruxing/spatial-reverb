@@ -731,6 +731,10 @@ export function buildTunnel() {
   // 两端封墙的碰撞，但不封住通路（走廊尽头能走到开口处）
   addBox(-HALF_W, HALF_W, Z_FAR - 1.2, Z_FAR - 0.1);
   addBox(-HALF_W, HALF_W, Z_NEAR + 0.1, Z_NEAR + 1.2);
+  // 两侧拱壳轴向碰撞兜底：原来只挡下半墙（SPRING_Y 以下的 x=±HALF_W），
+  // 玩家沿对角线走向角落时能从拱壳方向绕出。整个断面全部封住。
+  addBox(-HALF_W - 0.6, -HALF_W, Z_FAR - 1, Z_NEAR + 1);
+  addBox(HALF_W, HALF_W + 0.6, Z_FAR - 1, Z_NEAR + 1);
 
   /* ---------- 悬挂标牌 ---------- */
   // 一块印着出口方向的牌子，中段和入口各一块

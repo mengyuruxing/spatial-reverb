@@ -337,6 +337,8 @@ export function buildBedroom() {
   back.position.set(0, H / 2, -D / 2);
   back.receiveShadow = true;
   group.add(back);
+  // 后墙碰撞：原来漏了，玩家能穿过后墙走出地图
+  addBox(-W / 2 - 0.5, W / 2 + 0.5, -D / 2 - 0.5, -D / 2);
 
   // 两侧墙
   for (const side of [-1, 1]) {

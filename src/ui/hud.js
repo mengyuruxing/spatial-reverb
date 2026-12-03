@@ -329,6 +329,17 @@ export function createHUD(root, callbacks = {}) {
   const mobileLook = el('div', 'hud-mobile-look', '在画面空白处拖动可转动视角');
   mobile.append(mobileNote, dpad, mobileLook);
 
+  // 「建议使用桌面浏览器」提示条：只给进来最初 8 秒看，之后淡出。
+  // 原来常驻漂浮在画面正中，非常影响观感。
+  mobileNote.classList.add('is-visible');
+  setTimeout(() => {
+    mobileNote.classList.add('is-fading');
+    setTimeout(() => {
+      mobileNote.classList.remove('is-visible', 'is-fading');
+      mobileNote.classList.add('is-gone');
+    }, 900);
+  }, 8000);
+
   // 竖屏引导：手机竖屏时盖一层「请横屏」提示（体验设计就是横屏第一人称，
   // 竖屏视野太窄）。横屏或桌面自动消失。不强制旋转——浏览器没这个权限。
   const rotateHint = el('div', 'hud-rotate-hint');

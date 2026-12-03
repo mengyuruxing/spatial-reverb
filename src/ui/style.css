@@ -1346,3 +1346,25 @@ body.is-ui-mode::before {
   letter-spacing: 0.14em;
   color: var(--hud-ink);
 }
+
+/* mobile 提示条自动淡出 */
+.hud-mobile-note {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.9s ease, visibility 0s linear 0.9s;
+}
+
+.hud-mobile-note.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.9s ease, visibility 0s linear 0s;
+}
+
+.hud-mobile-note.is-fading {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.hud-mobile-note.is-gone {
+  display: none;
+}

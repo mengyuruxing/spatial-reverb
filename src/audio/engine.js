@@ -883,12 +883,33 @@ export async function createAudioEngine({ sceneId: initialSceneId = 'cathedral',
       const conv = ctx.createConvolver();
       conv.normalize = false; // 关键：默认 true 会把湿声压掉几十倍
       conv.buffer = irBuffers[z.id];
-      const g = ctx.createGain();
-      g.gain.value = 0;
-      sourceBus.connect(conv);
-      conv.connect(g);
-      g.connect(masterGain);
-      wetGains.push(g);
+      // hfRatio 音色整形： zones.json 里的高频/低频 RT 比是人耳对「房间
+      // 观感」最敏感的维度（audit §4.2）。浴室釉面砖 hf≈1.0 高频亮，
+      // 卧室织物 hf≈0.7 高频闷——加一个 shelf 滤波把这个差异放大到
+      // 可闻级，不然两个小房间的湿声听感几乎一样。
+      const def = zonesJson?.[sceneId]?.zones?.find((d) => d.name === z.id);
+      const hf = def?.hfRatio;
+      if (Number.isFinite(hf)) {
+        const shelf = ctx.createBiquadFilter();
+        shelf.type = 'highshelf';
+        shelf.frequency.value = 2000;
+        // hf=1.0 → +6dB，hf=0.6 → -6dB，线性映射并夹到 ±8dB
+        shelf.gain.value = Math.max(-8, Math.min(8, (hf - 0.8) * 30));
+        const g = ctx.createGain();
+        g.gain.value = 0;
+        sourceBus.connect(conv);
+        conv.connect(shelf);
+        shelf.connect(g);
+        g.connect(masterGain);
+        wetGains.push(g);
+      } else {
+        const g = ctx.createGain();
+        g.gain.value = 0;
+        sourceBus.connect(conv);
+        conv.connect(g);
+        g.connect(masterGain);
+        wetGains.push(g);
+      }
     }
   }
 
