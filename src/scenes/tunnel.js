@@ -822,14 +822,14 @@ export function buildTunnel() {
     background: 0x241f38,
     // 雾很淡：隧道里真正的纵深感来自「灯具向远处收缩成一条线」，
     // 不来自雾。雾给浓了会把 46 米压成一片灰，所有拱架和瓷砖都糊掉。
-    fog: { color: 0x2e2946, density: 0.0058 },
-    ambient: { sky: 0xd2e2f8, ground: 0x5e5880, intensity: 2.50 },
-    key: { color: 0xeefcfb, intensity: 1.36, position: [0, APEX_Y - 0.6, 6], target: [0, 0, -4] },
+    fog: { color: 0x34303e, density: 0.0058 },
+    ambient: { sky: 0xe2e4e0, ground: 0x6a5f72, intensity: 2.30 },
+    key: { color: 0xf6f4ec, intensity: 1.42, position: [0, APEX_Y - 0.6, 6], target: [0, 0, -4] },
     rim: { color: 0xffd8ac, intensity: 0.76, position: [0, 3.4, Z_FAR + 0.4], target: [0, 1.2, 0] },
-    bounce: { color: 0x8fb0cc, intensity: 0.38, position: [2.6, 0.4, 10], target: [0, 1, 3] },
+    bounce: { color: 0xa8a8b4, intensity: 0.34, position: [2.6, 0.4, 10], target: [0, 1, 3] },
     // 主光是纵向的（沿隧道轴），横向补光压到 0.1 线以下，
     // 不然两侧墙的亮度梯度会和主光方向打架
-    winR: { color: 0xd8e8fa, intensity: 0.10 },
+    winR: { color: 0xe8e4dc, intensity: 0.10 },
   };
 
   return { group, colliders: collider.list, zones, spawn, yaw, shafts, update, lighting };

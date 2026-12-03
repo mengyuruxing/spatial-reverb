@@ -41423,6 +41423,10 @@ function createRenderer(canvas, scene, camera) {
         light.target.position.set(...cfg.target);
         light.target.updateMatrixWorld();
       }
+      if (cfg.shadow) {
+        Object.assign(light.shadow.camera, cfg.shadow);
+        light.shadow.camera.updateProjectionMatrix();
+      }
     };
     setDir(key, preset.key);
     setDir(winL, preset.rim);
@@ -44248,14 +44252,14 @@ function buildTunnel() {
     background: 0x241f38,
     // 雾很淡：隧道里真正的纵深感来自「灯具向远处收缩成一条线」，
     // 不来自雾。雾给浓了会把 46 米压成一片灰，所有拱架和瓷砖都糊掉。
-    fog: { color: 0x2e2946, density: 0.0058 },
-    ambient: { sky: 0xd2e2f8, ground: 0x5e5880, intensity: 2.50 },
-    key: { color: 0xeefcfb, intensity: 1.36, position: [0, APEX_Y - 0.6, 6], target: [0, 0, -4] },
+    fog: { color: 0x34303e, density: 0.0058 },
+    ambient: { sky: 0xe2e4e0, ground: 0x6a5f72, intensity: 2.30 },
+    key: { color: 0xf6f4ec, intensity: 1.42, position: [0, APEX_Y - 0.6, 6], target: [0, 0, -4] },
     rim: { color: 0xffd8ac, intensity: 0.76, position: [0, 3.4, Z_FAR + 0.4], target: [0, 1.2, 0] },
-    bounce: { color: 0x8fb0cc, intensity: 0.38, position: [2.6, 0.4, 10], target: [0, 1, 3] },
+    bounce: { color: 0xa8a8b4, intensity: 0.34, position: [2.6, 0.4, 10], target: [0, 1, 3] },
     // 主光是纵向的（沿隧道轴），横向补光压到 0.1 线以下，
     // 不然两侧墙的亮度梯度会和主光方向打架
-    winR: { color: 0xd8e8fa, intensity: 0.10 },
+    winR: { color: 0xe8e4dc, intensity: 0.10 },
   };
 
   return { group, colliders: collider.list, zones, spawn, yaw, shafts, update, lighting };
@@ -44295,7 +44299,7 @@ function buildTunnel() {
    ============================================================ */
 
 const W$2 = 1.8;      // 宽（x）
-const H$2 = 2.3;      // 高（y）
+const H$3 = 2.3;      // 高（y）
 const D$2 = 2.2;      // 深（z）
 
 const BATH = {
@@ -44430,11 +44434,11 @@ function buildBathroom() {
   /* ---------- 贴图 ---------- */
   const tileTex = makeBathTileTexture(512, 96);
   const wallTile = tileTex.clone();
-  wallTile.repeat.set(W$2 / 0.96, H$2 / 0.96);   // 一张图 = 0.96m（8 块 12cm 砖）
+  wallTile.repeat.set(W$2 / 0.96, H$3 / 0.96);   // 一张图 = 0.96m（8 块 12cm 砖）
   wallTile.needsUpdate = true;
 
   const sideTile = tileTex.clone();
-  sideTile.repeat.set(D$2 / 0.96, H$2 / 0.96);
+  sideTile.repeat.set(D$2 / 0.96, H$3 / 0.96);
   sideTile.needsUpdate = true;
 
   const floorTex = makeBathFloorTexture(512);
@@ -44507,30 +44511,30 @@ function buildBathroom() {
   // 天花
   const ceil = new Mesh(new PlaneGeometry(W$2, D$2), mCeiling);
   ceil.rotation.x = Math.PI / 2;
-  ceil.position.set(0, H$2, 0);
+  ceil.position.set(0, H$3, 0);
   group.add(ceil);
 
   // 后墙（z = -D/2）与两侧墙
-  const back = new Mesh(new PlaneGeometry(W$2, H$2), mWallTile);
-  back.position.set(0, H$2 / 2, -D$2 / 2);
+  const back = new Mesh(new PlaneGeometry(W$2, H$3), mWallTile);
+  back.position.set(0, H$3 / 2, -D$2 / 2);
   back.receiveShadow = true;
   group.add(back);
   // 后墙碰撞：原来只有两侧和前墙，后墙是空的，玩家能直接走出地图
   addBox(-W$2 / 2 - 0.5, W$2 / 2 + 0.5, -D$2 / 2 - 0.5, -D$2 / 2);
 
   for (const side of [-1, 1]) {
-    const w = new Mesh(new PlaneGeometry(D$2, H$2), mSideTile);
+    const w = new Mesh(new PlaneGeometry(D$2, H$3), mSideTile);
     w.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
-    w.position.set(side * W$2 / 2, H$2 / 2, 0);
+    w.position.set(side * W$2 / 2, H$3 / 2, 0);
     w.receiveShadow = true;
     group.add(w);
     addBox(side < 0 ? -W$2 / 2 - 0.5 : W$2 / 2, side < 0 ? -W$2 / 2 : W$2 / 2 + 0.5, -D$2 / 2 - 0.5, D$2 / 2 + 0.5);
   }
 
   // 前墙（进门那面，z = +D/2）——木门 + 一块乳胶漆
-  const front = new Mesh(new PlaneGeometry(W$2, H$2), mCeiling);
+  const front = new Mesh(new PlaneGeometry(W$2, H$3), mCeiling);
   front.rotation.y = Math.PI;
-  front.position.set(0, H$2 / 2, D$2 / 2);
+  front.position.set(0, H$3 / 2, D$2 / 2);
   front.receiveShadow = true;
   group.add(front);
   addBox(-W$2 / 2 - 0.5, W$2 / 2 + 0.5, D$2 / 2, D$2 / 2 + 0.5);
@@ -44741,7 +44745,7 @@ function buildBathroom() {
     new CylinderGeometry(0.14, 0.16, 0.06, 20),
     mLampGlow,
   );
-  ceilLamp.position.set(0, H$2 - 0.05, -0.1);
+  ceilLamp.position.set(0, H$3 - 0.05, -0.1);
   ceilLamp.userData.noOutline = true;
   group.add(ceilLamp);
   const ceilRing = new Mesh(
@@ -44749,7 +44753,7 @@ function buildBathroom() {
     mChrome,
   );
   ceilRing.rotation.x = Math.PI / 2;
-  ceilRing.position.set(0, H$2 - 0.05, -0.1);
+  ceilRing.position.set(0, H$3 - 0.05, -0.1);
   group.add(ceilRing);
 
   /* ---------- 小物件：让空间有「住人」的痕迹 ---------- */
@@ -44880,17 +44884,18 @@ function buildBathroom() {
   // （用 .target 定位），distance/decay 会被静默忽略。
   // 小空间靠「方向 + 强度 + 环境光」三层来搭，不靠点光源衰减。
   const lighting = {
+    vignette: 0.36,
     env: 'bathroom-night',
     envIntensity: 0.55,
     exposure: 1.12,
     background: 0x1e2428,
     // 小空间的环境光不能给满：四面墙都是近距表面，ambient 一高
     // 整个盒子均匀发白。压到 0.9，让 key 的方向感立起来。
-    ambient: { sky: 0xd8e4ea, ground: 0x8a9aa4, intensity: 0.90 },
+    ambient: { sky: 0xc8d8e2, ground: 0x6e7c86, intensity: 0.62 },
     // 主光：天花灯，从正上方稍偏后打下来
     key: {
-      color: 0xfff4e0, intensity: 1.35,
-      position: [0.1, H$2 + 0.5, -0.4], target: [0, 0.3, 0.2],
+      color: 0xfff4e0, intensity: 1.55,
+      position: [0.1, H$3 + 0.5, -0.4], target: [0, 0.3, 0.2],
     },
     // 镜前灯：从左后上方斜下来，给瓷砖一层釉面高光
     rim: {
@@ -44953,7 +44958,7 @@ function buildBathroom() {
    ============================================================ */
 
 const W$1 = 3.6;
-const H$1 = 2.4;
+const H$2 = 2.4;
 const D$1 = 4.0;
 
 const RM = {
@@ -45167,10 +45172,10 @@ function buildBedroom() {
 
   const wallTex = makeWallTexture(512);
   const wallBack = wallTex.clone();
-  wallBack.repeat.set(W$1 / 2.4, H$1 / 2.4);
+  wallBack.repeat.set(W$1 / 2.4, H$2 / 2.4);
   wallBack.needsUpdate = true;
   const wallSide = wallTex.clone();
-  wallSide.repeat.set(D$1 / 2.4, H$1 / 2.4);
+  wallSide.repeat.set(D$1 / 2.4, H$2 / 2.4);
   wallSide.needsUpdate = true;
 
   const fabricTex = makeFabricTexture(512);
@@ -45230,12 +45235,12 @@ function buildBedroom() {
 
   const ceil = new Mesh(new PlaneGeometry(W$1, D$1), mCeiling);
   ceil.rotation.x = Math.PI / 2;
-  ceil.position.set(0, H$1, 0);
+  ceil.position.set(0, H$2, 0);
   group.add(ceil);
 
   // 后墙（床靠着）
-  const back = new Mesh(new PlaneGeometry(W$1, H$1), mWallBack);
-  back.position.set(0, H$1 / 2, -D$1 / 2);
+  const back = new Mesh(new PlaneGeometry(W$1, H$2), mWallBack);
+  back.position.set(0, H$2 / 2, -D$1 / 2);
   back.receiveShadow = true;
   group.add(back);
   // 后墙碰撞：原来漏了，玩家能穿过后墙走出地图
@@ -45243,9 +45248,9 @@ function buildBedroom() {
 
   // 两侧墙
   for (const side of [-1, 1]) {
-    const w = new Mesh(new PlaneGeometry(D$1, H$1), mWallSide);
+    const w = new Mesh(new PlaneGeometry(D$1, H$2), mWallSide);
     w.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
-    w.position.set(side * W$1 / 2, H$1 / 2, 0);
+    w.position.set(side * W$1 / 2, H$2 / 2, 0);
     w.receiveShadow = true;
     group.add(w);
     addBox(side < 0 ? -W$1 / 2 - 0.5 : W$1 / 2, side < 0 ? -W$1 / 2 : W$1 / 2 + 0.5, -D$1 / 2 - 0.5, D$1 / 2 + 0.5);
@@ -45264,10 +45269,10 @@ function buildBedroom() {
   const fz = D$1 / 2;
   const segs = [
     // [x0, x1, y0, y1]
-    [-W$1 / 2, winCX - winW / 2, 0, H$1],                    // 左
-    [winCX + winW / 2, W$1 / 2, 0, H$1],                     // 右
+    [-W$1 / 2, winCX - winW / 2, 0, H$2],                    // 左
+    [winCX + winW / 2, W$1 / 2, 0, H$2],                     // 右
     [winCX - winW / 2, winCX + winW / 2, 0, winCY - winH / 2],       // 下
-    [winCX - winW / 2, winCX + winW / 2, winCY + winH / 2, H$1],       // 上
+    [winCX - winW / 2, winCX + winW / 2, winCY + winH / 2, H$2],       // 上
   ];
   for (const [x0, x1, y0, y1] of segs) {
     const w = x1 - x0;
@@ -45686,7 +45691,7 @@ function buildBedroom() {
    ============================================================ */
 
 const W = 5.2;      // 宽（x）
-const H = 3.0;      // 高（y）
+const H$1 = 3.0;      // 高（y）
 const D = 4.4;      // 深（z）
 
 // 控制室在 z0 侧外（观察窗对面），宽约为录音间的 60%
@@ -45847,36 +45852,36 @@ function buildStudio() {
 
   const ceil = new Mesh(new PlaneGeometry(W, D), mFoam);
   ceil.rotation.x = Math.PI / 2;
-  ceil.position.y = H;
+  ceil.position.y = H$1;
   group.add(ceil);
 
   // 四面墙 + 控制室方向（z0）是玻璃
-  const wallX0 = new Mesh(new PlaneGeometry(D, H), mFoam);   // 吸音棉主墙
+  const wallX0 = new Mesh(new PlaneGeometry(D, H$1), mFoam);   // 吸音棉主墙
   wallX0.rotation.y = Math.PI / 2;
-  wallX0.position.set(-W / 2, H / 2, 0);
+  wallX0.position.set(-W / 2, H$1 / 2, 0);
   group.add(wallX0);
 
   // 鼓位那面（x1）：下半木饰面、上半吸音棉——架子鼓贴墙，留一点活声
   const mWoodWall = pbrMaterial(MAT.WOOD_DOOR, { color: 0x6a5642, roughness: 0.48, envMapIntensity: 0.35 });
-  const wallX1Low = new Mesh(new PlaneGeometry(D, H * 0.45), mWoodWall);
+  const wallX1Low = new Mesh(new PlaneGeometry(D, H$1 * 0.45), mWoodWall);
   wallX1Low.rotation.y = -Math.PI / 2;
-  wallX1Low.position.set(W / 2, H * 0.225, 0);
+  wallX1Low.position.set(W / 2, H$1 * 0.225, 0);
   group.add(wallX1Low);
-  const wallX1Up = new Mesh(new PlaneGeometry(D, H * 0.55), mFoam);
+  const wallX1Up = new Mesh(new PlaneGeometry(D, H$1 * 0.55), mFoam);
   wallX1Up.rotation.y = -Math.PI / 2;
-  wallX1Up.position.set(W / 2, H * 0.775, 0);
+  wallX1Up.position.set(W / 2, H$1 * 0.775, 0);
   group.add(wallX1Up);
 
-  const wallZ1 = new Mesh(new PlaneGeometry(W, H), mFoam);
+  const wallZ1 = new Mesh(new PlaneGeometry(W, H$1), mFoam);
   wallZ1.rotation.y = Math.PI;
-  wallZ1.position.set(0, H / 2, D / 2);
+  wallZ1.position.set(0, H$1 / 2, D / 2);
   group.add(wallZ1);
 
   // 观察窗墙（z0）：中间一大块双层玻璃，四周木框
   const WIN_W = 2.6, WIN_H = 1.1, WIN_Y = 1.35;
   const mFrame = mWoodTrim;
-  const wallZ0 = new Mesh(new PlaneGeometry(W, H), mCtlWall);
-  wallZ0.position.set(0, H / 2, -D / 2);
+  const wallZ0 = new Mesh(new PlaneGeometry(W, H$1), mCtlWall);
+  wallZ0.position.set(0, H$1 / 2, -D / 2);
   group.add(wallZ0);
 
   // 玻璃：离墙 4cm 内嵌（z-fight 线内），木框压边
@@ -45913,10 +45918,10 @@ function buildStudio() {
   /* ---------- 吸音楔形墙的「立体感」 ----------
      贴图渐变之外，用真实几何在主墙加 8 根浅楔条（半突出 4cm），
      掠射角度下立体感完全不同——但只做主墙，避免 draw call 翻倍。 */
-  const wedgeGeo = new BoxGeometry(0.24, H, 0.04);
+  const wedgeGeo = new BoxGeometry(0.24, H$1, 0.04);
   for (let i = 0; i < 8; i++) {
     const w = new Mesh(wedgeGeo, mFoam);
-    w.position.set(-W / 2 + 0.02, H / 2, -D / 2 + 0.3 + i * (D - 0.6) / 7);
+    w.position.set(-W / 2 + 0.02, H$1 / 2, -D / 2 + 0.3 + i * (D - 0.6) / 7);
     w.rotation.y = 0;
     group.add(w);
   }
@@ -46028,20 +46033,20 @@ function buildStudio() {
   ctl.add(ctlFloor);
   // 控制室外壳三面墙（玻璃面朝录音间，用暗墙围出体积）
   const ctlWallMat = pbrMaterial(MAT.CLOTH, { color: ST.wallDark, roughness: 0.95, envMapIntensity: 0.08 });
-  const cw1 = new Mesh(new PlaneGeometry(CTRL_D, H), ctlWallMat);
+  const cw1 = new Mesh(new PlaneGeometry(CTRL_D, H$1), ctlWallMat);
   cw1.rotation.y = Math.PI / 2;
-  cw1.position.set(-0.4 - CTRL_W / 2, H / 2, -D / 2 - CTRL_D / 2);
+  cw1.position.set(-0.4 - CTRL_W / 2, H$1 / 2, -D / 2 - CTRL_D / 2);
   ctl.add(cw1);
   const cw2 = cw1.clone();
   cw2.position.x = -0.4 + CTRL_W / 2;
   ctl.add(cw2);
-  const cwBack = new Mesh(new PlaneGeometry(CTRL_W, H), ctlWallMat);
+  const cwBack = new Mesh(new PlaneGeometry(CTRL_W, H$1), ctlWallMat);
   cwBack.rotation.y = Math.PI;
-  cwBack.position.set(-0.4, H / 2, -D / 2 - CTRL_D);
+  cwBack.position.set(-0.4, H$1 / 2, -D / 2 - CTRL_D);
   ctl.add(cwBack);
   const ctlCeil = new Mesh(new PlaneGeometry(CTRL_W, CTRL_D), ctlWallMat);
   ctlCeil.rotation.x = Math.PI / 2;
-  ctlCeil.position.set(-0.4, H, -D / 2 - CTRL_D / 2);
+  ctlCeil.position.set(-0.4, H$1, -D / 2 - CTRL_D / 2);
   ctl.add(ctlCeil);
 
   // 调音台：桌身 + 斜面台 + 发光推子排
@@ -46168,10 +46173,10 @@ function buildStudio() {
     bloom: true,
     vignette: 0.44,
     saturation: 1.02,
-    contrast: 1.05,
+    contrast: 1.14,
     ambient: { sky: 0x4a4a56, ground: 0x242430, intensity: 0.78 },
     key: {
-      color: 0xffd9a8, intensity: 1.35,
+      color: 0xffd9a8, intensity: 1.75,
       position: [-W / 2 - 0.5, 2.4, -0.9], target: [0, 0.6, 0.3],
     },
     rim: {
@@ -46197,6 +46202,437 @@ function buildStudio() {
     shafts: [],
     update,
     lighting,
+  };
+}
+
+/* ============================================================
+   星环厅 · 环绕的舞台
+   ============================================================
+
+   直径 14m 的圆形阶梯剧场。这是项目的第六个空间，也是唯一
+   「为环绕而生」的空间：
+
+   其他五个场景验证「走动时混响怎么变」——人是变量，房间是常量。
+   星环厅反过来：房间是常量，音源绕着中央舞台飞行——**声源是变量**。
+   站在台阶上不动，一颗发光小球带着音乐绕你转圈，
+   它飞向墙面时声音变远变湿，掠过头顶时高音压下来，走到背后
+   被身体挡住——HRTF 的锥形区效应（cone of confusion）第一次
+   在这个项目里成为玩法本身。
+
+   声学：等效矩形盒 13.6 × 6.2 × 11.6（圆厅的标准近似），
+   RT ≈ 2.0s——够长，环绕的尾巴才拖得出来；观众席织物把
+   高频压住（hfRatio 0.78-0.81），不会混成一锅。
+
+   视觉：暗厅。一圈地面引导灯 + 中央悬空舞台的边缘灯带 +
+   环绕音源的发光小球。球就是主角。
+   ============================================================ */
+
+const R = 7.0;       // 半径（米）
+const H = 6.0;       // 净高
+
+const RG = {
+  wall: 0x6a6674,       // 墙面中暖灰（暗厅也要有反差，贴图 albedo 是乘数）
+  step: 0x6a667c,       // 台阶
+  stage: 0x1a1a22,      // 舞台黑
+  brass: 0xb8a06a,      // 黄铜饰件
+  seat: 0x7a4a5c,       // 座椅酒红
+  glow: 0xe8c890,       // 灯带暖金
+  cyan: 0x7fd8e8,       // 引导灯冷青
+  orb: 0xffe8b8,        // 环绕小球暖白
+};
+
+/* ---------------- 贴图 ---------------- */
+
+function makeRingFloorTexture(size = 512) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#4a4754';
+  ctx.fillRect(0, 0, size, size);
+  // 大块石材 + 细缝
+  const n = 4;
+  const cell = size / n;
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      const v = 36 + ((r * 7 + c * 13) % 6) * 3;
+      ctx.fillStyle = `rgb(${v},${v - 1},${v + 4})`;
+      ctx.fillRect(c * cell + 2, r * cell + 2, cell - 4, cell - 4);
+    }
+  }
+  grainLayer$1(ctx, size, 0.022, 1.0);
+  speckle$1(ctx, size, 700, 'rgba(0,0,0,0.16)', 3311);
+  return canvasTexture(cv);
+}
+
+/* ---------------- 场景构建 ---------------- */
+
+function buildRing() {
+  const group = new Group();
+  group.name = 'ring';
+  const collider = createColliders();
+  const addBox = (minX, maxX, minZ, maxZ) => collider.add(minX, maxX, minZ, maxZ);
+
+  const floorTex = makeRingFloorTexture(512);
+  floorTex.repeat.set(5, 5);
+  floorTex.needsUpdate = true;
+  const mFloor = pbrMaterial(MAT.CONCRETE, {
+    color: 0xffffff, map: floorTex, roughness: 0.55, envMapIntensity: 0.30,
+  });
+  const mWall = pbrMaterial(MAT.PLASTER, { color: RG.wall, roughness: 0.85, envMapIntensity: 0.18 });
+  const mStep = pbrMaterial(MAT.PLASTER, { color: RG.step, roughness: 0.80, envMapIntensity: 0.22 });
+  const mStage = pbrMaterial(MAT.WOOD_DARK, { color: RG.stage, roughness: 0.60 });
+  const mBrass = pbrMaterial(MAT.GOLD, { color: RG.brass, roughness: 0.35 });
+  const mSeat = pbrMaterial(MAT.CLOTH, { color: RG.seat, roughness: 0.92, envMapIntensity: 0.12 });
+
+  /* ---------- 圆形外壳 ---------- */
+  // 墙：CylinderGeometry 内面。openEnded 只留侧面
+  const wall = new Mesh(
+    new CylinderGeometry(R, R, H, 48, 1, true),
+    mWall,
+  );
+  wall.position.y = H / 2;
+  wall.material.side = BackSide;
+  group.add(wall);
+
+  const floor = new Mesh(new CircleGeometry(R, 48), mFloor);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  group.add(floor);
+
+  const ceil = new Mesh(new CircleGeometry(R, 48), mWall);
+  ceil.rotation.x = Math.PI / 2;
+  ceil.position.y = H;
+  group.add(ceil);
+
+  /* ---------- 台阶（三圈弧形座席） ---------- */
+  // 每圈：一段圆环台（CylinderGeometry 近似弧段，整圈更便宜且视觉相同）
+  const stepR = [5.9, 6.35, 6.8];   // 三圈半径
+  const stepH = [0.45, 0.9, 1.35];
+  for (let i = 0; i < 3; i++) {
+    const ring = new Mesh(
+      new CylinderGeometry(stepR[i], stepR[i], stepH[i], 48),
+      mStep,
+    );
+    ring.position.y = stepH[i] / 2;
+    group.add(ring);
+    // 座椅垫（视觉提示「这是观众席」，一圈矮圆盘）
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2 + i * 0.2;
+      if (Math.abs(a - Math.PI) < 0.35) continue;   // 正后方留过道口
+      const seat = new Mesh(new CylinderGeometry(0.26, 0.22, 0.10, 10), mSeat);
+      seat.position.set(Math.cos(a) * (stepR[i] - 0.28), stepH[i] + 0.05, Math.sin(a) * (stepR[i] - 0.28));
+      group.add(seat);
+    }
+    // 碰撞：每圈一个环形碰撞近似（方框近似环，过道口不堵——碰撞是给走动的玩家，
+    // 环形台直接整圈挡住更简单可靠）
+    addBox(-stepR[i], stepR[i], -stepR[i], stepR[i]);
+  }
+
+  /* ---------- 中央舞台（悬空圆盘） ---------- */
+  const stageR = 2.2;
+  const stage = new Mesh(new CylinderGeometry(stageR, stageR + 0.15, 0.35, 40), mStage);
+  stage.position.y = 1.15;
+  group.add(stage);
+  // 支柱四根（细，藏在舞台下方）
+  for (const [dx, dz] of [[0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) {
+    const leg = new Mesh(new CylinderGeometry(0.05, 0.06, 1.0, 8), mBrass);
+    leg.position.set(dx, 0.5, dz);
+    group.add(leg);
+  }
+  // 舞台边缘灯带：48 段小发光条围一圈
+  const ledGeo = new BoxGeometry(0.28, 0.03, 0.03);
+  for (let k = 0; k < 48; k++) {
+    const a = (k / 48) * Math.PI * 2;
+    const led = new Mesh(ledGeo, new MeshBasicMaterial({
+      color: RG.glow, toneMapped: false,
+    }));
+    led.position.set(Math.cos(a) * (stageR + 0.06), 1.02, Math.sin(a) * (stageR + 0.06));
+    led.rotation.y = -a;
+    led.userData.noOutline = true;
+    group.add(led);
+  }
+
+  /* ---------- 地面引导灯：一圈冷青光点 ---------- */
+  const guideGeo = new CylinderGeometry(0.045, 0.06, 0.02, 8);
+  const guides = [];
+  for (let k = 0; k < 24; k++) {
+    const a = (k / 24) * Math.PI * 2;
+    const g = new Mesh(guideGeo, new MeshBasicMaterial({
+      color: RG.cyan, toneMapped: false,
+    }));
+    g.position.set(Math.cos(a) * 3.6, 0.011, Math.sin(a) * 3.6);
+    g.userData.noOutline = true;
+    guides.push(g);
+    group.add(g);
+  }
+
+  /* ---------- 环绕发光小球（双源对转的两颗） ---------- */
+  const orbGeo = new SphereGeometry(0.11, 16, 12);
+  const orbA = new Mesh(orbGeo, new MeshBasicMaterial({
+    color: RG.orb, toneMapped: false,
+  }));
+  orbA.userData.noOutline = true;
+  group.add(orbA);
+  const orbB = new Mesh(orbGeo, new MeshBasicMaterial({
+    color: RG.cyan, toneMapped: false,
+  }));
+  orbB.userData.noOutline = true;
+  orbB.visible = false;   // 双源开关默认关
+  group.add(orbB);
+
+  /* ---------- 碰撞体：外墙一圈 ---------- */
+  addBox(-R - 0.5, R + 0.5, -R - 0.5, -R + 0.4);   // 简化：四面外墙（圆墙用方框围住）
+  addBox(-R - 0.5, R + 0.5, R - 0.4, R + 0.5);
+  addBox(-R - 0.5, -R + 0.4, -R - 0.5, R + 0.5);
+  addBox(R - 0.4, R + 0.5, -R - 0.5, R + 0.5);
+  // 舞台底部：玩家不能穿到舞台正下方块里
+  addBox(-stageR, stageR, -stageR, stageR);
+
+  /* ---------- 分区 ----------
+     recv 与 zone_rir_v4.py 对上（local = recv - (W/2, ·, D/2)，
+     等效盒 13.6 × 6.2 × 11.6，原点在盒角）：
+       center  recv (6.2, 3.2, 6.2)  → local (6.8, ·, 5.8)  → 场心 (0, ·, 0)
+       tiers   recv (6.2, 2.6, 9.4)  → local (6.8, ·, 3.6)  → 场内 (0, ·, -3.0)
+       gallery recv (1.4, 3.4, 6.2)  → local (-5.2, ·, 5.8) → 场内 (-6.2, ·, 0)
+     场景坐标以圆心为原点：scene = local - (W/2, ·, D/2) 反向映射 */
+  const zones = [
+    { id: 'center', label: '舞台中心', position: [0, 0, 0], radius: 2.4, influence: 1.0 },
+    { id: 'tiers', label: '台阶座席', position: [0, 0, -3], radius: 3.2, influence: 1.0 },
+    { id: 'gallery', label: '外廊', position: [-6.2, 0, 0], radius: 3.0, influence: 1.0 },
+  ];
+
+  // 出生点：台阶区（半径 4.6，后方），面向舞台
+  const spawn = [0, 1.62, 4.6];
+  const yaw = 0;   // 面向 -Z，即舞台方向
+  function update(time) {
+    // 引导灯波浪流转
+    for (let i = 0; i < guides.length; i++) {
+      const w = 0.55 + 0.45 * Math.sin(time * 1.3 - i * 0.52);
+      guides[i].material.color.setHex(RG.cyan).multiplyScalar(w);
+    }
+  }
+
+  /* ---------- 灯光 ---------- */
+  const lighting = {
+    env: 'studio-night',     // 复用最暗的室内环境预设
+    envIntensity: 0.35,
+    exposure: 1.10,
+    background: 0x0a0a0e,
+    bloom: true,
+    vignette: 0.38,
+    saturation: 1.08,
+    contrast: 1.08,
+    ambient: { sky: 0x5e5c6a, ground: 0x38363f, intensity: 1.05 },
+    // 主光：舞台上方一盏顶灯，直照圆盘
+    key: {
+      color: 0xffe0b0, intensity: 1.9,
+      position: [0, H - 0.4, 0], target: [0, 0, 0],
+      shadow: { left: -10, right: 10, top: 10, bottom: -10, near: 0.5, far: 20 },
+    },
+    // 冷青补光：从入口方向斜上来，勾出台阶轮廓
+    rim: {
+      color: 0x7fd8e8, intensity: 0.55,
+      position: [0, 3.2, R], target: [0, 1.0, 0],
+    },
+    bounce: {
+      color: 0x4a4452, intensity: 0.14,
+      position: [0, -0.9, 0], target: [0, 1.5, 0],
+    },
+    windowLights: [
+      // 舞台正上点光（暖），照亮中心区
+      { color: 0xffe0b0, intensity: 6.0, position: [0, 4.2, 0], distance: 40, decay: 1.2 },
+      // 墙面 wash（青），一圈不均匀
+      { color: 0x7fd8e8, intensity: 4.0, position: [-R + 0.4, 2.6, 0], distance: 30, decay: 1.4 },
+      { color: 0xffe0b0, intensity: 3.0, position: [R - 0.4, 2.2, 1.5], distance: 30, decay: 1.4 },
+    ],
+  };
+
+  return {
+    group,
+    colliders: collider.list,
+    zones,
+    spawn,
+    yaw,
+    shafts: [],
+    update,
+    lighting,
+    // 环绕系统专用出口：orbit 状态机直接操作这两颗球
+    orbit: { orbA, orbB },
+  };
+}
+
+/* ============================================================
+   环绕音源 · 8D 环绕的「声源是变量」
+   ============================================================
+
+   把 demo 音乐从固定位置的权重卷积里摘出来，挂到一个
+   绕听者飞行的 PannerNode 上。路径是利萨茹曲线：
+
+     x = R · sin(a · ratioX + phase)
+     z = R · sin(a · ratioZ)
+
+   圆圈是 ratioX=ratioZ=1 的特例；ratioZ=2 时走出 8 字。
+
+   双源对转：第二颗球反向转，只有它的 PannerNode 不挂音乐
+   而挂环境声层的一条副本——两颗球交叠时产生相位干涉，
+   这是「8D」视频里最让人上头的那种绕麻感。
+
+   状态机：main.js 每帧调 update(dt, listenerPos)，路径参数
+   由 HUD 控件写进来（速度/路径形状/双源开关）。
+   ============================================================ */
+
+const TAU = Math.PI * 2;
+
+function createOrbitAudio({ getCtx, getMasterGain, onStatus }) {
+  let ctx = null;
+  let pannerA = null;
+  let pannerB = null;
+  let gainA = null;
+  let gainB = null;
+  let sourceNode = null;      // 音乐源接进来的入口
+
+  // 参数（HUD 可改）
+  let enabled = false;
+  let speed = 0.35;           // 圈/秒基数
+  let pathMode = 'lissajous'; // 'circle' | 'lissajous'
+  let dualSource = false;
+  let radius = 2.6;           // 环绕半径（相对听者）
+
+  // 运行相位
+  let phase = 0;
+  const posA = { x: 0, y: 1.7, z: 0 };
+  const posB = { x: 0, y: 1.7, z: 0 };
+
+  function ensureNodes() {
+    if (ctx) return;
+    ctx = getCtx?.();
+    if (!ctx) return;
+    const master = getMasterGain?.();
+    if (!master) return;
+
+    pannerA = ctx.createPanner();
+    pannerA.panningModel = 'HRTF';
+    pannerA.distanceModel = 'inverse';
+    pannerA.refDistance = 1.2;
+    pannerA.rolloffFactor = 0.8;   // 环绕半径小，衰减要柔
+    pannerA.maxDistance = 30;
+    gainA = ctx.createGain();
+    gainA.gain.value = 1.0;
+    gainA.connect(pannerA);
+    pannerA.connect(master);
+
+    pannerB = ctx.createPanner();
+    pannerB.panningModel = 'HRTF';
+    pannerB.distanceModel = 'inverse';
+    pannerB.refDistance = 1.2;
+    pannerB.rolloffFactor = 0.8;
+    pannerB.maxDistance = 30;
+    gainB = ctx.createGain();
+    gainB.gain.value = 0.0;        // 双源关时静音
+    gainB.connect(pannerB);
+    pannerB.connect(master);
+  }
+
+  // 把「音乐源」接进环绕链。musicOut 是 engine.js demo 的输出节点，
+  // 接入后音乐从固定权重卷积切换到飞行 PannerNode。
+  function attach(musicOut) {
+    ensureNodes();
+    if (!ctx || !musicOut) return false;
+    detach();
+    sourceNode = musicOut;
+    musicOut.connect(gainA);
+    if (dualSource) musicOut.connect(gainB);
+    return true;
+  }
+
+  function detach() {
+    if (sourceNode && gainA) {
+      try { sourceNode.disconnect(gainA); } catch { /* 已断开 */ }
+      try { sourceNode.disconnect(gainB); } catch { /* 已断开 */ }
+    }
+    sourceNode = null;
+  }
+
+  // 路径采样：mode 下的归一化圆/8字，双源 B 反向
+  function samplePath(t, out) {
+    const a = t * TAU * speed;
+    if (pathMode === 'lissajous') {
+      out.x = Math.sin(a) * radius;
+      out.z = Math.sin(a * 2 + Math.PI / 2) * radius * 0.7;
+    } else {
+      out.x = Math.cos(a) * radius;
+      out.z = Math.sin(a) * radius;
+    }
+  }
+
+  function update(dt, listenerPos, orbA, orbB) {
+    if (!enabled || !ctx) return;
+    phase += dt;
+    samplePath(phase, posA);
+
+    // 位置 = 听者 + 路径偏移（音源绕「人」转，不是绕房间中心）
+    const ax = listenerPos.x + posA.x;
+    const az = listenerPos.z + posA.z;
+    posA.y = 1.7 + Math.sin(phase * speed * TAU * 0.5) * 0.4;   // 轻微起伏
+    if (pannerA) {
+      pannerA.positionX.value = ax;
+      pannerA.positionY.value = posA.y;
+      pannerA.positionZ.value = az;
+    }
+    if (orbA) {
+      orbA.position.set(ax, posA.y, az);
+      orbA.visible = true;
+    }
+
+    // B 源：反向 + 半相位差
+    if (dualSource && pannerB) {
+      const a = -phase * TAU * speed + Math.PI;
+      posB.x = listenerPos.x + Math.cos(a) * radius;
+      posB.z = listenerPos.z + Math.sin(a) * radius;
+      posB.y = 1.7 - Math.sin(phase * speed * TAU * 0.5) * 0.4;
+      pannerB.positionX.value = posB.x;
+      pannerB.positionY.value = posB.y;
+      pannerB.positionZ.value = posB.z;
+      if (orbB) { orbB.position.set(posB.x, posB.y, posB.z); orbB.visible = true; }
+    } else if (orbB) {
+      orbB.visible = false;
+    }
+  }
+
+  function setEnabled(on) {
+    enabled = on;
+    if (on) ensureNodes();
+    if (!on) {
+      phase = 0;
+      if (orbA) orbA.visible = false;
+      if (orbB) orbB.visible = false;
+    }
+  }
+
+  function setParams({ newSpeed, newPathMode, newDual }) {
+    if (Number.isFinite(newSpeed)) speed = Math.max(0.05, Math.min(2.0, newSpeed));
+    if (newPathMode === 'circle' || newPathMode === 'lissajous') {
+      if (newPathMode !== pathMode) phase = 0;   // 换路径归相位，避免跳变
+      pathMode = newPathMode;
+    }
+    if (typeof newDual === 'boolean') {
+      if (newDual !== dualSource && sourceNode) {
+        if (newDual) sourceNode.connect(gainB);
+        else { try { sourceNode.disconnect(gainB); } catch { /* noop */ } }
+      }
+      dualSource = newDual;
+      if (gainB) gainB.gain.value = newDual ? 0.85 : 0.0;
+    }
+  }
+
+  return {
+    attach, detach, update, setEnabled, setParams,
+    get enabled() { return enabled; },
+    dispose() {
+      detach();
+      [pannerA, pannerB].forEach((p) => p?.disconnect());
+      gainA?.disconnect(); gainB?.disconnect();
+    },
   };
 }
 
@@ -46972,6 +47408,8 @@ async function createAudioEngine({ sceneId: initialSceneId = 'cathedral', onStat
     getCtx() { return ctx; },
     /** master 增益节点（环境声层挂到同一总线上，音量滑块一起管） */
     getMasterGain() { return masterGain; },
+    /** 音乐源总线（环绕音源从这里取信号，挂到飞行 PannerNode 上） */
+    getSourceBus() { return sourceBus; },
     setListener,
     setMaster,
     setWet,
@@ -47537,8 +47975,78 @@ function createHUD(root, callbacks = {}) {
     if (e.code === 'Escape') toggleSceneMenu(false);
   });
 
+  // ---------- 环绕面板（8D）----------
+  // 星环厅的主角控件：开关 + 速度 + 路径 + 双源。
+  // 任意场景可用（音源绕「听者」飞），但只有星环厅给它发光小球。
+  const orbitPanel = el('div', 'hud-panel hud-panel--orbit');
+  const orbitHead = el('div', 'hud-orbit-head');
+  const orbitToggle = el('button', 'hud-btn hud-orbit-toggle', '环绕');
+  orbitToggle.type = 'button';
+  orbitToggle.setAttribute('aria-label', '开关 8D 环绕');
+  orbitToggle.title = '8D 环绕 (O)';
+  orbitHead.append(orbitToggle, el('span', 'hud-orbit-badge', '8D'));
+
+  const orbitBody = el('div', 'hud-orbit-body');
+  const speedLabel = el('div', 'hud-orbit-row');
+  speedLabel.append(el('span', 'hud-orbit-name', '速度'));
+  const speedInput = el('input', 'hud-orbit-speed');
+  speedInput.type = 'range';
+  speedInput.min = '0.05';
+  speedInput.max = '1.2';
+  speedInput.step = '0.05';
+  speedInput.value = '0.35';
+  speedLabel.append(speedInput);
+
+  const pathRow = el('div', 'hud-orbit-row');
+  pathRow.append(el('span', 'hud-orbit-name', '路径'));
+  const pathCircle = el('button', 'hud-btn hud-orbit-path is-active', '圆圈');
+  pathCircle.type = 'button';
+  const pathLiss = el('button', 'hud-btn hud-orbit-path', '8字');
+  pathLiss.type = 'button';
+  pathRow.append(pathCircle, pathLiss);
+
+  const dualRow = el('div', 'hud-orbit-row');
+  dualRow.append(el('span', 'hud-orbit-name', '双源对转'));
+  const dualToggle = el('button', 'hud-btn hud-orbit-dual', '关');
+  dualToggle.type = 'button';
+  dualRow.append(dualToggle);
+
+  orbitBody.append(speedLabel, pathRow, dualRow);
+  orbitPanel.append(orbitHead, orbitBody);
+  orbitBody.hidden = true;   // 点「环绕」才展开
+
+  let orbitOn = false;
+  const setOrbitUI = (on) => {
+    orbitOn = !!on;
+    orbitToggle.classList.toggle('is-active', orbitOn);
+    orbitToggle.textContent = orbitOn ? '环绕中' : '环绕';
+    orbitBody.hidden = !orbitOn;
+  };
+  on(orbitToggle, 'click', (e) => {
+    e.currentTarget.blur();
+    const next = !orbitOn;
+    setOrbitUI(next);
+    if (typeof cb.onOrbitToggle === 'function') cb.onOrbitToggle(next);
+  });
+  on(speedInput, 'input', () => {
+    if (typeof cb.onOrbitSpeed === 'function') cb.onOrbitSpeed(Number(speedInput.value));
+  });
+  const setPathUI = (mode) => {
+    pathCircle.classList.toggle('is-active', mode === 'circle');
+    pathLiss.classList.toggle('is-active', mode === 'lissajous');
+  };
+  on(pathCircle, 'click', () => { setPathUI('circle'); if (typeof cb.onOrbitPath === 'function') cb.onOrbitPath('circle'); });
+  on(pathLiss, 'click', () => { setPathUI('lissajous'); if (typeof cb.onOrbitPath === 'function') cb.onOrbitPath('lissajous'); });
+  on(dualToggle, 'click', () => {
+    const next = dualToggle.textContent === '关';
+    dualToggle.textContent = next ? '开' : '关';
+    dualToggle.classList.toggle('is-active', next);
+    if (typeof cb.onOrbitDual === 'function') cb.onOrbitDual(next);
+  });
+
   topRight.append(sceneBtn, helpBtn, fsBtn);
   topRight.append(sceneMenu);
+  topRight.append(orbitPanel);
 
   // ---------- 准星 ----------
   const crosshair = el('div', 'hud-crosshair');
@@ -48216,6 +48724,14 @@ function createHUD(root, callbacks = {}) {
     },
 
     /** 纯听觉模式指示：on 时四角细线框 + 中央提示 */
+    bindOrbit(handlers) {
+      if (!handlers) return;
+      if (handlers.onToggle) cb.onOrbitToggle = handlers.onToggle;
+      if (handlers.onSpeed) cb.onOrbitSpeed = handlers.onSpeed;
+      if (handlers.onPath) cb.onOrbitPath = handlers.onPath;
+      if (handlers.onDual) cb.onOrbitDual = handlers.onDual;
+      if (handlers.get) cb.onOrbitState = handlers.get;
+    },
     setAudioOnly(onState) {
       setAudioOnlyUI(onState);
     },
@@ -48357,6 +48873,14 @@ const SCENES = [
     caption: '每一面墙都在跟声音作对，这里安静得像不存在',
     build: buildStudio,
   },
+  {
+    id: 'ring',
+    label: '星环厅',
+    subtitle: 'SPATIAL REVERB STUDY / 06 ORBIT',
+    icon: '环',
+    caption: '坐好别动，让声音绕着你飞——8D 环绕的舞台',
+    build: buildRing,
+  },
 ];
 
 const scene = new Scene();
@@ -48369,6 +48893,7 @@ let dust = null;         // 尘埃
 let controller = null;   // 第一人称控制器
 let audio = null;
 let ambience = null;     // 空间环境声层
+let orbit = null;        // 8D 环绕音源（星环厅主角，任意场景可用）
 let started = false;
 let activeZone = '';
 let elapsed = 0;
@@ -48404,6 +48929,11 @@ const ZONE_HINTS = {
     mic: '话筒前，声音像被房间吞掉，连一点尾巴都不还给你',
     drums: '鼓位，木墙还回来一点活声，是这间屋子最响的角落',
   },
+  ring: {
+    center: '圆心，声音在你四周转圈，混响从四面八方均匀地落',
+    tiers: '台阶上，小球飞向墙面时声音变远变湿，掠过头顶时高音压下来',
+    gallery: '外廊，离环绕轨道最远，拖尾最长',
+  },
 };
 
 /* 每个场景的物理量（提案「量化呈现」承诺的显示数据）。
@@ -48414,6 +48944,7 @@ const SCENE_PHYSICS = {
   bathroom: { volume: 9.1, material: '釉面砖' },
   bedroom: { volume: 34, material: '织物与木板' },
   studio: { volume: 68.6, material: '吸音棉与玻璃' },
+  ring: { volume: 998, material: '扩散面与织物' },
 };
 
 /* 每个场景的空间环境声定义（契约的 ambience 字段）。
@@ -48431,6 +48962,7 @@ const SCENE_AMBIENCE = {
   bedroom: [
     { id: 'street', audio: 'street.wav', position: [0, 1.6, 1.98], gain: 0.5, maxDistance: 10 },
   ],
+  ring: [],
   studio: [
     // 空调低鸣在天花上（HVAC 是录音棚唯一的持续声源），
     // 设备电流嗡在控制室方向——隔着玻璃应该能听到那边的机器在响
@@ -48460,6 +48992,11 @@ const TOUR_PATHS = {
     { pos: [0.95, 0, -0.9], say: '床边：织物把高频吃光' },
     { pos: [-1.3, 0, 1.55], say: '门边：硬墙和空地板，最响的位置' },
     { pos: [0, 0, 1.55], say: '窗边：窗帘后面是全屋最安静的角落' },
+  ],
+  ring: [
+    { pos: [0, 0, 4.6], say: '台阶上：站好，看那颗小球把声音带起来' },
+    { pos: [0, 0, 1.2], say: '靠近轨道：小球掠过头顶的瞬间注意听高频' },
+    { pos: [-4.2, 0, 0], say: '外廊：离轨道远了，混响把尾巴拖得很长' },
   ],
   studio: [
     { pos: [-0.2, 0, 1.5], say: '进门：观察窗后面是控制室的冷光' },
@@ -48539,6 +49076,7 @@ function mountScene(entry) {
     bathroom: { x: 1.6, y: 2.0, z: 2.0, n: 60 },
     bedroom: { x: 3.2, y: 2.1, z: 3.6, n: 80 },
     studio: { x: 4.8, y: 2.8, z: 4.0, n: 70 },
+    ring: { x: 12, y: 5.5, z: 12, n: 120 },
   }[entry.id] || { x: 10, y: 8, z: 20, n: 150 };
   dust = createDust(scene, dustBox.n, dustBox);
 
@@ -48602,6 +49140,23 @@ async function start() {
         getCtx: () => audio.getCtx?.() ?? null,
         onStatus: handleAudioStatus,
       });
+    }
+    if (!orbit) {
+      orbit = createOrbitAudio({
+        getCtx: () => audio.getCtx?.() ?? null,
+        getMasterGain: () => audio.getMasterGain?.() ?? null,
+        onStatus: handleAudioStatus,
+      });
+      orbit.attach(audio.getSourceBus?.() ?? null);
+      hud.bindOrbit({
+        onToggle: (on) => orbit?.setEnabled(on),
+        onSpeed: (v) => orbit?.setParams({ newSpeed: v }),
+        onPath: (m) => orbit?.setParams({ newPathMode: m }),
+        onDual: (b) => orbit?.setParams({ newDual: b }),
+        get: () => orbit?.enabled ?? false,
+      });
+      // HUD 的按钮回调走 cb.*，key 是 onOrbit*，补一层映射
+      const oh = hud;
     }
     await ambience.loadScene(SCENES[sceneIndex].id, SCENE_AMBIENCE[SCENES[sceneIndex].id] || []);
     await audio.playDemo();
@@ -49013,6 +49568,9 @@ function frame() {
     audio.setListener(controller.position.x, controller.position.z);
     ambience?.setListener(controller.position.x, controller.position.y, controller.position.z);
   }
+  // 环绕音源：绕听者飞行 + 发光小球跟随。只有挂上音乐源后才动
+  orbit?.update(dt, controller?.position || { x: 0, y: 0, z: 0 },
+    authored?.orbit?.orbA, authored?.orbit?.orbB);
   authored?.update?.(elapsed, dt);
   shafts?.update(elapsed, camera);
   dust?.update(elapsed);
@@ -49028,6 +49586,7 @@ window.__acousticSpace = {
   get controller() { return controller; },
   get audio() { return audio; },
   get ambience() { return ambience; },
+  get orbit() { return orbit; },
   get sceneData() { return authored; },
   get engine() { return engine; },
   get sceneIndex() { return sceneIndex; },
@@ -50440,6 +50999,51 @@ body.is-ui-mode::before {
 
 .hud-mobile-note.is-gone {
   display: none;
+}
+
+/* ---------- 环绕面板（8D） ---------- */
+.hud-panel--orbit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 168px;
+}
+.hud-orbit-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hud-orbit-badge {
+  font-size: 10px;
+  letter-spacing: .14em;
+  color: var(--hud-accent);
+  font-weight: 600;
+}
+.hud-orbit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hud-orbit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.hud-orbit-name {
+  font-size: 11px;
+  color: #b8b2a8;
+  white-space: nowrap;
+}
+.hud-orbit-speed {
+  width: 88px;
+  accent-color: var(--hud-accent);
+}
+.hud-btn.hud-orbit-path.is-active,
+.hud-btn.hud-orbit-dual.is-active,
+.hud-btn.hud-orbit-toggle.is-active {
+  background: rgba(217,199,168,.18);
+  color: var(--hud-accent);
 }</style>
 </head>
 <body>

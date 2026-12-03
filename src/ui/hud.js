@@ -143,8 +143,78 @@ export function createHUD(root, callbacks = {}) {
     if (e.code === 'Escape') toggleSceneMenu(false);
   });
 
+  // ---------- 环绕面板（8D）----------
+  // 星环厅的主角控件：开关 + 速度 + 路径 + 双源。
+  // 任意场景可用（音源绕「听者」飞），但只有星环厅给它发光小球。
+  const orbitPanel = el('div', 'hud-panel hud-panel--orbit');
+  const orbitHead = el('div', 'hud-orbit-head');
+  const orbitToggle = el('button', 'hud-btn hud-orbit-toggle', '环绕');
+  orbitToggle.type = 'button';
+  orbitToggle.setAttribute('aria-label', '开关 8D 环绕');
+  orbitToggle.title = '8D 环绕 (O)';
+  orbitHead.append(orbitToggle, el('span', 'hud-orbit-badge', '8D'));
+
+  const orbitBody = el('div', 'hud-orbit-body');
+  const speedLabel = el('div', 'hud-orbit-row');
+  speedLabel.append(el('span', 'hud-orbit-name', '速度'));
+  const speedInput = el('input', 'hud-orbit-speed');
+  speedInput.type = 'range';
+  speedInput.min = '0.05';
+  speedInput.max = '1.2';
+  speedInput.step = '0.05';
+  speedInput.value = '0.35';
+  speedLabel.append(speedInput);
+
+  const pathRow = el('div', 'hud-orbit-row');
+  pathRow.append(el('span', 'hud-orbit-name', '路径'));
+  const pathCircle = el('button', 'hud-btn hud-orbit-path is-active', '圆圈');
+  pathCircle.type = 'button';
+  const pathLiss = el('button', 'hud-btn hud-orbit-path', '8字');
+  pathLiss.type = 'button';
+  pathRow.append(pathCircle, pathLiss);
+
+  const dualRow = el('div', 'hud-orbit-row');
+  dualRow.append(el('span', 'hud-orbit-name', '双源对转'));
+  const dualToggle = el('button', 'hud-btn hud-orbit-dual', '关');
+  dualToggle.type = 'button';
+  dualRow.append(dualToggle);
+
+  orbitBody.append(speedLabel, pathRow, dualRow);
+  orbitPanel.append(orbitHead, orbitBody);
+  orbitBody.hidden = true;   // 点「环绕」才展开
+
+  let orbitOn = false;
+  const setOrbitUI = (on) => {
+    orbitOn = !!on;
+    orbitToggle.classList.toggle('is-active', orbitOn);
+    orbitToggle.textContent = orbitOn ? '环绕中' : '环绕';
+    orbitBody.hidden = !orbitOn;
+  };
+  on(orbitToggle, 'click', (e) => {
+    e.currentTarget.blur();
+    const next = !orbitOn;
+    setOrbitUI(next);
+    if (typeof cb.onOrbitToggle === 'function') cb.onOrbitToggle(next);
+  });
+  on(speedInput, 'input', () => {
+    if (typeof cb.onOrbitSpeed === 'function') cb.onOrbitSpeed(Number(speedInput.value));
+  });
+  const setPathUI = (mode) => {
+    pathCircle.classList.toggle('is-active', mode === 'circle');
+    pathLiss.classList.toggle('is-active', mode === 'lissajous');
+  };
+  on(pathCircle, 'click', () => { setPathUI('circle'); if (typeof cb.onOrbitPath === 'function') cb.onOrbitPath('circle'); });
+  on(pathLiss, 'click', () => { setPathUI('lissajous'); if (typeof cb.onOrbitPath === 'function') cb.onOrbitPath('lissajous'); });
+  on(dualToggle, 'click', () => {
+    const next = dualToggle.textContent === '关';
+    dualToggle.textContent = next ? '开' : '关';
+    dualToggle.classList.toggle('is-active', next);
+    if (typeof cb.onOrbitDual === 'function') cb.onOrbitDual(next);
+  });
+
   topRight.append(sceneBtn, helpBtn, fsBtn);
   topRight.append(sceneMenu);
+  topRight.append(orbitPanel);
 
   // ---------- 准星 ----------
   const crosshair = el('div', 'hud-crosshair');
@@ -826,6 +896,14 @@ export function createHUD(root, callbacks = {}) {
     },
 
     /** 纯听觉模式指示：on 时四角细线框 + 中央提示 */
+    bindOrbit(handlers) {
+      if (!handlers) return;
+      if (handlers.onToggle) cb.onOrbitToggle = handlers.onToggle;
+      if (handlers.onSpeed) cb.onOrbitSpeed = handlers.onSpeed;
+      if (handlers.onPath) cb.onOrbitPath = handlers.onPath;
+      if (handlers.onDual) cb.onOrbitDual = handlers.onDual;
+      if (handlers.get) cb.onOrbitState = handlers.get;
+    },
     setAudioOnly(onState) {
       setAudioOnlyUI(onState);
     },

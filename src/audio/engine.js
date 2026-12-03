@@ -770,6 +770,8 @@ export async function createAudioEngine({ sceneId: initialSceneId = 'cathedral',
     getCtx() { return ctx; },
     /** master 增益节点（环境声层挂到同一总线上，音量滑块一起管） */
     getMasterGain() { return masterGain; },
+    /** 音乐源总线（环绕音源从这里取信号，挂到飞行 PannerNode 上） */
+    getSourceBus() { return sourceBus; },
     setListener,
     setMaster,
     setWet,

@@ -634,16 +634,17 @@ export function buildBathroom() {
   // （用 .target 定位），distance/decay 会被静默忽略。
   // 小空间靠「方向 + 强度 + 环境光」三层来搭，不靠点光源衰减。
   const lighting = {
+    vignette: 0.36,
     env: 'bathroom-night',
     envIntensity: 0.55,
     exposure: 1.12,
     background: 0x1e2428,
     // 小空间的环境光不能给满：四面墙都是近距表面，ambient 一高
     // 整个盒子均匀发白。压到 0.9，让 key 的方向感立起来。
-    ambient: { sky: 0xd8e4ea, ground: 0x8a9aa4, intensity: 0.90 },
+    ambient: { sky: 0xc8d8e2, ground: 0x6e7c86, intensity: 0.62 },
     // 主光：天花灯，从正上方稍偏后打下来
     key: {
-      color: 0xfff4e0, intensity: 1.35,
+      color: 0xfff4e0, intensity: 1.55,
       position: [0.1, H + 0.5, -0.4], target: [0, 0.3, 0.2],
     },
     // 镜前灯：从左后上方斜下来，给瓷砖一层釉面高光

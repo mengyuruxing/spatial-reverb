@@ -1368,3 +1368,48 @@ body.is-ui-mode::before {
 .hud-mobile-note.is-gone {
   display: none;
 }
+
+/* ---------- 环绕面板（8D） ---------- */
+.hud-panel--orbit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 168px;
+}
+.hud-orbit-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hud-orbit-badge {
+  font-size: 10px;
+  letter-spacing: .14em;
+  color: var(--hud-accent);
+  font-weight: 600;
+}
+.hud-orbit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hud-orbit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.hud-orbit-name {
+  font-size: 11px;
+  color: #b8b2a8;
+  white-space: nowrap;
+}
+.hud-orbit-speed {
+  width: 88px;
+  accent-color: var(--hud-accent);
+}
+.hud-btn.hud-orbit-path.is-active,
+.hud-btn.hud-orbit-dual.is-active,
+.hud-btn.hud-orbit-toggle.is-active {
+  background: rgba(217,199,168,.18);
+  color: var(--hud-accent);
+}

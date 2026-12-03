@@ -146,6 +146,10 @@ export function createRenderer(canvas, scene, camera) {
         light.target.position.set(...cfg.target);
         light.target.updateMatrixWorld();
       }
+      if (cfg.shadow) {
+        Object.assign(light.shadow.camera, cfg.shadow);
+        light.shadow.camera.updateProjectionMatrix();
+      }
     };
     setDir(key, preset.key);
     setDir(winL, preset.rim);

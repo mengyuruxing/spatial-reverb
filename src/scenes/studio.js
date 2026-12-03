@@ -522,10 +522,10 @@ export function buildStudio() {
     bloom: true,
     vignette: 0.44,
     saturation: 1.02,
-    contrast: 1.05,
+    contrast: 1.14,
     ambient: { sky: 0x4a4a56, ground: 0x242430, intensity: 0.78 },
     key: {
-      color: 0xffd9a8, intensity: 1.35,
+      color: 0xffd9a8, intensity: 1.75,
       position: [-W / 2 - 0.5, 2.4, -0.9], target: [0, 0.6, 0.3],
     },
     rim: {

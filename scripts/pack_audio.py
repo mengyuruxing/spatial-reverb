@@ -40,6 +40,7 @@ ITEMS = [
     ('bathroom', ['center', 'tub']),
     ('bedroom', ['bed', 'door', 'window']),
     ('studio', ['mic', 'drums']),
+    ('ring', ['center', 'tiers', 'gallery']),
 ]
 
 ENTRIES = [('%s/%s' % (scene, z), os.path.join(RIR_DIR, scene, z + '.wav'))

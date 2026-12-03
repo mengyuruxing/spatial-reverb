@@ -7,6 +7,8 @@ import { buildTunnel } from './scenes/tunnel.js';
 import { buildBathroom } from './scenes/bathroom.js';
 import { buildBedroom } from './scenes/bedroom.js';
 import { buildStudio } from './scenes/studio.js';
+import { buildRing } from './scenes/ring.js';
+import { createOrbitAudio } from './audio/orbit.js';
 import { createAudioEngine } from './audio/engine.js';
 import { createAmbience } from './audio/ambience.js';
 import { createHUD } from './ui/hud.js';
@@ -63,6 +65,14 @@ const SCENES = [
     caption: '每一面墙都在跟声音作对，这里安静得像不存在',
     build: buildStudio,
   },
+  {
+    id: 'ring',
+    label: '星环厅',
+    subtitle: 'SPATIAL REVERB STUDY / 06 ORBIT',
+    icon: '环',
+    caption: '坐好别动，让声音绕着你飞——8D 环绕的舞台',
+    build: buildRing,
+  },
 ];
 
 const scene = new THREE.Scene();
@@ -75,6 +85,7 @@ let dust = null;         // 尘埃
 let controller = null;   // 第一人称控制器
 let audio = null;
 let ambience = null;     // 空间环境声层
+let orbit = null;        // 8D 环绕音源（星环厅主角，任意场景可用）
 let started = false;
 let activeZone = '';
 let elapsed = 0;
@@ -111,6 +122,11 @@ const ZONE_HINTS = {
     mic: '话筒前，声音像被房间吞掉，连一点尾巴都不还给你',
     drums: '鼓位，木墙还回来一点活声，是这间屋子最响的角落',
   },
+  ring: {
+    center: '圆心，声音在你四周转圈，混响从四面八方均匀地落',
+    tiers: '台阶上，小球飞向墙面时声音变远变湿，掠过头顶时高音压下来',
+    gallery: '外廊，离环绕轨道最远，拖尾最长',
+  },
 };
 
 /* 每个场景的物理量（提案「量化呈现」承诺的显示数据）。
@@ -121,6 +137,7 @@ const SCENE_PHYSICS = {
   bathroom: { volume: 9.1, material: '釉面砖' },
   bedroom: { volume: 34, material: '织物与木板' },
   studio: { volume: 68.6, material: '吸音棉与玻璃' },
+  ring: { volume: 998, material: '扩散面与织物' },
 };
 
 /* 每个场景的空间环境声定义（契约的 ambience 字段）。
@@ -138,6 +155,7 @@ const SCENE_AMBIENCE = {
   bedroom: [
     { id: 'street', audio: 'street.wav', position: [0, 1.6, 1.98], gain: 0.5, maxDistance: 10 },
   ],
+  ring: [],
   studio: [
     // 空调低鸣在天花上（HVAC 是录音棚唯一的持续声源），
     // 设备电流嗡在控制室方向——隔着玻璃应该能听到那边的机器在响
@@ -167,6 +185,11 @@ const TOUR_PATHS = {
     { pos: [0.95, 0, -0.9], say: '床边：织物把高频吃光' },
     { pos: [-1.3, 0, 1.55], say: '门边：硬墙和空地板，最响的位置' },
     { pos: [0, 0, 1.55], say: '窗边：窗帘后面是全屋最安静的角落' },
+  ],
+  ring: [
+    { pos: [0, 0, 4.6], say: '台阶上：站好，看那颗小球把声音带起来' },
+    { pos: [0, 0, 1.2], say: '靠近轨道：小球掠过头顶的瞬间注意听高频' },
+    { pos: [-4.2, 0, 0], say: '外廊：离轨道远了，混响把尾巴拖得很长' },
   ],
   studio: [
     { pos: [-0.2, 0, 1.5], say: '进门：观察窗后面是控制室的冷光' },
@@ -246,6 +269,7 @@ function mountScene(entry) {
     bathroom: { x: 1.6, y: 2.0, z: 2.0, n: 60 },
     bedroom: { x: 3.2, y: 2.1, z: 3.6, n: 80 },
     studio: { x: 4.8, y: 2.8, z: 4.0, n: 70 },
+    ring: { x: 12, y: 5.5, z: 12, n: 120 },
   }[entry.id] || { x: 10, y: 8, z: 20, n: 150 };
   dust = createDust(scene, dustBox.n, dustBox);
 
@@ -309,6 +333,23 @@ async function start() {
         getCtx: () => audio.getCtx?.() ?? null,
         onStatus: handleAudioStatus,
       });
+    }
+    if (!orbit) {
+      orbit = createOrbitAudio({
+        getCtx: () => audio.getCtx?.() ?? null,
+        getMasterGain: () => audio.getMasterGain?.() ?? null,
+        onStatus: handleAudioStatus,
+      });
+      orbit.attach(audio.getSourceBus?.() ?? null);
+      hud.bindOrbit({
+        onToggle: (on) => orbit?.setEnabled(on),
+        onSpeed: (v) => orbit?.setParams({ newSpeed: v }),
+        onPath: (m) => orbit?.setParams({ newPathMode: m }),
+        onDual: (b) => orbit?.setParams({ newDual: b }),
+        get: () => orbit?.enabled ?? false,
+      });
+      // HUD 的按钮回调走 cb.*，key 是 onOrbit*，补一层映射
+      const oh = hud;
     }
     await ambience.loadScene(SCENES[sceneIndex].id, SCENE_AMBIENCE[SCENES[sceneIndex].id] || []);
     await audio.playDemo();
@@ -738,6 +779,9 @@ function frame() {
     audio.setListener(controller.position.x, controller.position.z);
     ambience?.setListener(controller.position.x, controller.position.y, controller.position.z);
   }
+  // 环绕音源：绕听者飞行 + 发光小球跟随。只有挂上音乐源后才动
+  orbit?.update(dt, controller?.position || { x: 0, y: 0, z: 0 },
+    authored?.orbit?.orbA, authored?.orbit?.orbB);
   authored?.update?.(elapsed, dt);
   shafts?.update(elapsed, camera);
   dust?.update(elapsed);
@@ -753,6 +797,7 @@ window.__acousticSpace = {
   get controller() { return controller; },
   get audio() { return audio; },
   get ambience() { return ambience; },
+  get orbit() { return orbit; },
   get sceneData() { return authored; },
   get engine() { return engine; },
   get sceneIndex() { return sceneIndex; },
