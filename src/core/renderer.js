@@ -172,6 +172,11 @@ export function createRenderer(canvas, scene, camera) {
       env.bindTo(scene, envMap, preset.envIntensity ?? 1);
     }
     if (preset.exposure != null) renderer.toneMappingExposure = preset.exposure;
+    // 调色：场景可用 vignette/saturation/contrast 覆盖默认值
+    gradePass.enabled = true;
+    gradePass.uniforms.uVignette.value = preset.vignette ?? 0.28;
+    gradePass.uniforms.uSaturation.value = preset.saturation ?? 1.06;
+    gradePass.uniforms.uContrast.value = preset.contrast ?? 1.03;
     // 每个场景自己声明要不要 bloom（默认开，省得改两处）
     setBloomEnabled(preset.bloom !== false);
   }
@@ -227,6 +232,41 @@ export function createRenderer(canvas, scene, camera) {
   // 结果 artifact 页面比 dev 亮了 33%、亮部像素多 11 倍。
   const outputPass = new OutputPass();
   composer.addPass(outputPass);
+
+  // 暗角 + 饱和度调色 pass（链尾，OutputPass 之后——它在 sRGB 空间工作，
+  // 拿最终画面做边缘压暗和饱和度微调，不参与 HDR/tone mapping）。
+  // 只有两个 uniform 在运行时被改：uVignette（各场景灯光预设可给
+  // vignette 字段覆盖默认值）、uSaturation。夜景压暗角、白日放开。
+  const gradePass = new ShaderPass({
+    uniforms: {
+      tDiffuse: { value: null },
+      uVignette: { value: 0.28 },
+      uSaturation: { value: 1.06 },
+      uContrast: { value: 1.03 },
+    },
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */`
+      varying vec2 vUv;
+      uniform sampler2D tDiffuse;
+      uniform float uVignette, uSaturation, uContrast;
+      void main(){
+        vec4 c = texture2D(tDiffuse, vUv);
+        // 饱和度：从亮度重心外推
+        float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+        c.rgb = mix(vec3(luma), c.rgb, uSaturation);
+        // 对比度围绕中灰
+        c.rgb = (c.rgb - 0.5) * uContrast + 0.5;
+        // 暗角：椭圆径向衰减，中心 1.0 不动，边缘最多压到 (1-uVignette)
+        vec2 d = vUv - 0.5;
+        float vig = 1.0 - uVignette * smoothstep(0.35, 0.95, dot(d, d) * 2.4);
+        c.rgb *= vig;
+        gl_FragColor = c;
+      }`,
+  });
+  composer.addPass(gradePass);
+  gradePass.enabled = false;   // 纯渲染开销极小，但 intro 前无需开启
 
   let bloom = null;
   function setBloomEnabled(on) {

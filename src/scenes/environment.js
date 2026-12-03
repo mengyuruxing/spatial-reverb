@@ -58,6 +58,15 @@ const PRESETS = {
     intensity: 0.55,
     backgroundBlurriness: 1,
   },
+  // 录音棚：几乎无环境反射。吸音材料把所有方向的反弹都吃掉，
+  // 只留极低强度的深蓝灰，让「不反光」本身成为这个空间的特征。
+  'studio-night': {
+    sky: 0x2c2c38,
+    horizon: 0x24242e,
+    ground: 0x16161c,
+    intensity: 0.30,
+    backgroundBlurriness: 1,
+  },
   neutral: {
     sky: 0xb8c4d8,
     horizon: 0xc8ccd4,

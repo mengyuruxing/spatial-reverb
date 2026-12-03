@@ -20,8 +20,8 @@ const OUT = process.argv[2]
 mkdirSync(OUT, { recursive: true });
 
 // 各场景的分区数预期（任务验收标准）
-const ZONE_EXPECT = { cathedral: 4, tunnel: 3, bathroom: 2, bedroom: 3 };
-const SCENES = ['cathedral', 'tunnel', 'bathroom', 'bedroom'];
+const ZONE_EXPECT = { cathedral: 4, tunnel: 3, bathroom: 2, bedroom: 3, studio: 2 };
+const SCENES = ['cathedral', 'tunnel', 'bathroom', 'bedroom', 'studio'];
 
 // ---------- 结果记录 ----------
 const results = []; // { status: 'PASS'|'SKIP'|'FAIL', name, msg }

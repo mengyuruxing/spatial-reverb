@@ -6,6 +6,7 @@ import { buildCathedral } from './scenes/cathedral.js';
 import { buildTunnel } from './scenes/tunnel.js';
 import { buildBathroom } from './scenes/bathroom.js';
 import { buildBedroom } from './scenes/bedroom.js';
+import { buildStudio } from './scenes/studio.js';
 import { createAudioEngine } from './audio/engine.js';
 import { createAmbience } from './audio/ambience.js';
 import { createHUD } from './ui/hud.js';
@@ -54,6 +55,14 @@ const SCENES = [
     caption: '地毯与窗帘把高频吃干净，只剩低频在嗡嗡',
     build: buildBedroom,
   },
+  {
+    id: 'studio',
+    label: '录音棚',
+    subtitle: 'SPATIAL REVERB STUDY / 05 STUDIO',
+    icon: '棚',
+    caption: '每一面墙都在跟声音作对，这里安静得像不存在',
+    build: buildStudio,
+  },
 ];
 
 const scene = new THREE.Scene();
@@ -98,6 +107,10 @@ const ZONE_HINTS = {
     door: '门边，硬墙和空地板，是这间屋最响的位置',
     window: '窗边，厚窗帘后面是整个房间最安静的一角',
   },
+  studio: {
+    mic: '话筒前，声音像被房间吞掉，连一点尾巴都不还给你',
+    drums: '鼓位，木墙还回来一点活声，是这间屋子最响的角落',
+  },
 };
 
 /* 每个场景的物理量（提案「量化呈现」承诺的显示数据）。
@@ -107,6 +120,7 @@ const SCENE_PHYSICS = {
   tunnel: { volume: 880, material: '釉面瓷砖' },
   bathroom: { volume: 9.1, material: '釉面砖' },
   bedroom: { volume: 34, material: '织物与木板' },
+  studio: { volume: 68.6, material: '吸音棉与玻璃' },
 };
 
 /* 每个场景的空间环境声定义（契约的 ambience 字段）。
@@ -123,6 +137,12 @@ const SCENE_AMBIENCE = {
   bathroom: [],
   bedroom: [
     { id: 'street', audio: 'street.wav', position: [0, 1.6, 1.98], gain: 0.5, maxDistance: 10 },
+  ],
+  studio: [
+    // 空调低鸣在天花上（HVAC 是录音棚唯一的持续声源），
+    // 设备电流嗡在控制室方向——隔着玻璃应该能听到那边的机器在响
+    { id: 'hvac', audio: 'studio-hvac.wav', position: [0, 2.7, 0.5], gain: 0.35, maxDistance: 9 },
+    { id: 'amp', audio: 'studio-amp.wav', position: [-0.4, 1.2, -3.4], gain: 0.4, maxDistance: 8 },
   ],
 };
 
@@ -147,6 +167,11 @@ const TOUR_PATHS = {
     { pos: [0.95, 0, -0.9], say: '床边：织物把高频吃光' },
     { pos: [-1.3, 0, 1.55], say: '门边：硬墙和空地板，最响的位置' },
     { pos: [0, 0, 1.55], say: '窗边：窗帘后面是全屋最安静的角落' },
+  ],
+  studio: [
+    { pos: [-0.2, 0, 1.5], say: '进门：观察窗后面是控制室的冷光' },
+    { pos: [-1.5, 0, 0.0], say: '话筒前：声音被吸音棉吞掉，安静得像不存在' },
+    { pos: [0.9, 0, 0.9], say: '鼓位：木墙还回来一点活声' },
   ],
 };
 
@@ -220,6 +245,7 @@ function mountScene(entry) {
     tunnel: { x: 7, y: 5.5, z: 44, n: 200 },
     bathroom: { x: 1.6, y: 2.0, z: 2.0, n: 60 },
     bedroom: { x: 3.2, y: 2.1, z: 3.6, n: 80 },
+    studio: { x: 4.8, y: 2.8, z: 4.0, n: 70 },
   }[entry.id] || { x: 10, y: 8, z: 20, n: 150 };
   dust = createDust(scene, dustBox.n, dustBox);
 
