@@ -95,7 +95,6 @@ let activeZone = '';
 let elapsed = 0;
 let sceneIndex = 0;
 let switching = false;
-let crossed = false;
 let uiMode = false;   // ESC 暂停后进入「可操作 UI」模式
 let audioOnly = false; // 纯听觉模式（跳过渲染）
 let tour = null;       // 导览状态 { index, timer, wait }
@@ -207,7 +206,8 @@ const hud = createHUD(document.querySelector('#hud'), {
   onVolume: v => audio?.setMaster(v),
   onWet: v => audio?.setWet(v),
   onTogglePlay: togglePlay,
-  onSwitchScene: () => switchScene((sceneIndex + 1) % SCENES.length),
+  onAudioOnly: toggleAudioOnly,
+  onResumeAudio: () => { audio?.ensureContext?.(); },
   onPickScene: (i) => switchScene(i),
   onFile: async file => {
     if (!audio) return;
@@ -215,13 +215,11 @@ const hud = createHUD(document.querySelector('#hud'), {
       hud.setStatus(`正在载入 ${file.name}`);
       const buf = await file.arrayBuffer();
       await audio.loadUserFile(file);
-      // 上传完直接开播：之前只载入不播放，用户点播放没反应（st.playing
-      // 状态在 loadUserFile 内部没起来，togglePlay 以为在播走了 pause 分支）
-      await audio.play();
-      hud.setPlaying(true);
-      hud.setStatus(`${file.name} · 播放中 · 已记住`, 'ok');
-      // 本地记住：存访客自己的 IndexedDB，服务器零占用
-      saveTrack(file.name, buf);
+      orbit?.setSourceChannels?.(audio.getSourceChannels?.() || 1);
+      const playing = await audio.play();
+      setPlaybackUI(playing);
+      const remembered = await saveTrack(file.name, buf);
+      hud.setStatus(playing ? `${file.name} · 播放中 · ${remembered ? '已记住' : '本次有效'}` : `${file.name} · 已载入`, 'ok');
     } catch (e) { hud.showError(`音乐载入失败：${e.message}`); }
   },
   onMove: (direction, active) => controller?.setMoveOverride(direction, active),
@@ -313,34 +311,14 @@ async function start() {
   // 同步调用栈，一旦跨过 await，授权就失效了。
   if (!authored) mountScene(SCENES[sceneIndex]);
 
-  // 立刻请求指针锁定。
-  //
-  // 这条顺序是硬要求，也是「Edge 里必须按住左键才能转视角」的根因：
-  // 原来这里是先 await hud.fadeOut(220) 再 lock()，await 之后用户手势
-  // 已经过期，浏览器的 requestPointerLock 直接拒绝（Edge 严格、
-  // Chrome 宽限期更松，所以只有 Edge 出问题）。
-  // 现在改成同步调用，黑场动画放到后面。
+  // 固定第三人称视角，不再申请指针锁定。
   controller.setEnabled(true);
-  controller.lock();
-
-  // 锁定已发出，现在可以做异步的事（遮屏、音频）
   await hud.fadeOut(220, '');
   hud.fadeIn(420);
 
-  // 给浏览器 350ms 判定时间：如果指针锁定没成功，说明这个环境
-  // （通常是 iframe 里没 allow="pointer-lock"）拿不到锁，
-  // 直接切到免按住转向，别让玩家摸不着头脑地按住拖。
-  setTimeout(() => {
-    if (!document.pointerLockElement && !controller?.isFreeLook?.()) {
-      pointerMode = 'freelook';
-      controller?.setFreeLook(true);
-      hud.setStatus('已开启免按住转向 · 直接移动鼠标即可转视角');
-    }
-  }, 350);
-
   try {
     if (!audio) {
-      audio = await createAudioEngine({ sceneId: SCENES[sceneIndex].id, onStatus: handleAudioStatus });
+      audio = await createAudioEngine({ sceneId: SCENES[sceneIndex].id, onStatus: handleAudioStatus, zoneLayout: authored.zones, activate: true });
       audio.setListener(controller.position.x, controller.position.z);
     }
     // 环境声层：跟音频引擎共用上下文与 master，失败不影响音乐
@@ -359,8 +337,13 @@ async function start() {
         onStatus: handleAudioStatus,
       });
       orbit.attach(audio.getSourceBus?.() ?? null);
+      for (const ir of audio.getRoomIRs()) orbit.setRoomIR(ir.buffer, 0.35 * ir.wetGain, ir.zoneId);
       hud.bindOrbit({
-        onToggle: (on) => orbit?.setEnabled(on),
+        onToggle: (on) => {
+          audio?.setRoomMode(on);
+          orbit?.setEnabled(on);
+          updateOrbitRoom();
+        },
         onSpeed: (v) => orbit?.setParams({ newSpeed: v }),
         onPath: (m) => orbit?.setParams({ newPathMode: m }),
         onDual: (b) => orbit?.setParams({ newDual: b }),
@@ -373,18 +356,27 @@ async function start() {
       });
       // 后台播放许可
       hud.bindBgPlay({
-        onToggle: (on) => { bgPlayEnabled = on; },
+        onToggle: (on) => {
+          bgPlayEnabled = on;
+          const active = !!audio?.getState().playing;
+          ambience?.setPlaying(on && active && document.hidden);
+          audio?.setContextActive(active);
+        },
       });
     }
-    await ambience.loadScene(SCENES[sceneIndex].id, SCENE_AMBIENCE[SCENES[sceneIndex].id] || []);
+    await ambience.loadScene(SCENES[sceneIndex].id, SCENE_AMBIENCE[SCENES[sceneIndex].id] || [], audio.getRoomIRs());
+    await ambience.setPlaying(bgPlayEnabled && !!audio.getState().playing);
+    audio.setContextActive(!!audio.getState().playing);
+    updateOrbitRoom();
     // 音乐策略（主人拍板）：不再内置默认音频。
     // 有上传记录（本地 IndexedDB）就恢复，没有就静默等上传。
     const saved = await loadTrack();
     if (saved?.data) {
       try {
         await audio.loadUserFile(new File([saved.data], saved.name || 'music'));
-        hud.setStatus(`已恢复 ${saved.name} · 建议戴耳机`, 'ok');
-        hud.setPlaying(true);
+        orbit?.setSourceChannels?.(audio.getSourceChannels?.() || 1);
+        hud.setStatus(`已恢复 ${saved.name} · 点击播放开始`, 'ok');
+        hud.setPlaying(false);
       } catch {
         hud.setStatus('本空间无背景音乐 · 上传你自己的歌更有感觉', 'ok');
         hud.setPlaying(false);
@@ -401,6 +393,8 @@ async function start() {
 
 function handleAudioStatus(s) {
   if (!s || !s.type) return;
+  if (s.type === 'ended' || s.type === 'pause') setPlaybackUI(false);
+  if (s.type === 'play') setPlaybackUI(true);
   if (s.type === 'error') {
     hud.showError(s.message);
     hud.hideLoading();   // 出错也要关遮罩，不能把人关在加载页里
@@ -439,10 +433,7 @@ async function switchScene(nextIndex) {
     teardownScene();
     mountScene(next);
     // 新场景进来时清掉 UI 模式：否则还是冻结状态，玩家会以为卡死
-    if (uiMode) {
-      uiMode = false;
-      document.body.classList.remove('is-ui-mode');
-    }
+    if (uiMode) setUiMode(false);
     sceneIndex = nextIndex;
     controller.setEnabled(true);
     controller.resume();
@@ -450,9 +441,14 @@ async function switchScene(nextIndex) {
     if (audio) {
       hud.setStatus(`正在切换到${next.label}`);
       try {
-        await audio.loadScene(next.id);
+        await audio.loadScene(next.id, authored.zones);
         audio.setListener(controller.position.x, controller.position.z);
-        if (wasPlaying) await audio.play();
+        for (const ir of audio.getRoomIRs()) orbit?.setRoomIR(ir.buffer, 0.35 * ir.wetGain, ir.zoneId);
+        updateOrbitRoom();
+        if (wasPlaying) {
+          await audio.play();
+          setPlaybackUI(true);
+        }
       } catch (e) {
         hud.showError(`音频切换失败：${e.message}`);
       }
@@ -460,7 +456,7 @@ async function switchScene(nextIndex) {
     // 环境声跟着场景换。任何失败只提示，不打断切换
     if (ambience) {
       try {
-        await ambience.loadScene(next.id, SCENE_AMBIENCE[next.id] || []);
+        await ambience.loadScene(next.id, SCENE_AMBIENCE[next.id] || [], audio.getRoomIRs());
       } catch (e) {
         console.warn('[ambience] 切换失败', e);
       }
@@ -479,26 +475,49 @@ async function switchScene(nextIndex) {
 async function togglePlay() {
   if (!audio) return;
   try {
-    if (audio.getState().playing) { audio.pause(); hud.setPlaying(false); }
-    else { await audio.play(); hud.setPlaying(true); }
+    if (audio.getState().playing) { audio.pause(); setPlaybackUI(false); }
+    else {
+      const playing = await audio.play();
+      setPlaybackUI(playing);
+    }
   } catch (e) { hud.showError(e.message); }
+}
+
+function setPlaybackUI(value) {
+  const active = !!value;
+  hud.setPlaying(active);
+    ambience?.setPlaying(active && bgPlayEnabled && (document.hidden || document.visibilityState === 'hidden'));
+  audio?.setContextActive(active);
+}
+
+function updateOrbitRoom() {
+  if (!audio || !orbit) return;
+  orbit.setRoomWeights(audio.getState().weights);
+  if (!audio.getState().hasUserTrack) {
+    hud.setOrbitAvailable(false, '请先上传音乐');
+    return;
+  }
+  const stereo = (audio.getSourceChannels?.() || 1) >= 2;
+  hud.setOrbitAvailable(true, stereo ? '双声道对转：左右声道分别绕行' : '单声道音乐：使用单个环绕声源');
 }
 
 /* 切后台默认暂停：主人拍板——切走就停，想后台听要手动开许可。
  * visibilitychange 覆盖切标签页/锁屏，blur 覆盖切窗口。 */
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden && !bgPlayEnabled && audio?.getState().playing) {
+function handleBackgroundChange() {
+  if (!audio) return;
+  if (bgPlayEnabled && (document.hidden || document.visibilityState === 'hidden')) {
+    audio.setContextActive(true);
+    ambience?.setPlaying(true);
+  } else if (document.hidden) {
     audio.pause();
-    hud.setPlaying(false);
-    hud.setStatus('已暂停（切回了前台）· 想后台听请开「后台播放」');
+    setPlaybackUI(false);
+    hud.setStatus('已暂停 · 想后台听请开「后台播放」');
   }
-});
-window.addEventListener('blur', () => {
-  if (!bgPlayEnabled && audio?.getState().playing) {
-    audio.pause();
-    hud.setPlaying(false);
-  }
-});
+}
+document.addEventListener('visibilitychange', handleBackgroundChange);
+window.addEventListener('blur', handleBackgroundChange);
+window.addEventListener('focus', handleBackgroundChange);
+window.addEventListener('pageshow', handleBackgroundChange);
 
 /* ------------------------------------------------------------ 导览模式 */
 /* 沿 TOUR_PATHS 逐站自动行走。任何 WASD 输入即取消（键盘监听里调 cancelTour）。 */
@@ -622,158 +641,35 @@ function updateZone() {
   }
 }
 
-// 重新锁定指针。
-// 原来只在 canvas 上监听 click，但 ESC 退出后鼠标可见，玩家往往点在 HUD 面板上，
-// 而面板 pointer-events 是 auto，事件被面板吃掉、传不到 canvas，锁定就永远不回来。
-// 改到 document 捕获阶段：先让 HUD 处理自己的按钮，剩下的任何点击都去锁指针。
-let lastLockAttempt = 0;
-function tryRelock() {
-  if (!started || switching) return;
-  if (document.pointerLockElement === canvas) return;
-  if (curtainOpaque()) return; // 遮屏期间不抢指针
-  const now = performance.now();
-  if (now - lastLockAttempt < 400) return; // 防连点
-  lastLockAttempt = now;
-  controller?.lock();
+/* Esc 暂停移动并释放 HUD；固定镜头不需要指针锁定。 */
+function setUiMode(value) {
+  uiMode = value;
+  controller?.setEnabled(!value);
+  document.body.classList.toggle('is-ui-mode', value);
+  hud.setStatus(value ? '已暂停移动 · 再按 Esc 或点画面继续' : '');
 }
-
-function curtainOpaque() {
-  const c = document.querySelector('.hud-curtain');
-  return !!c && c.classList.contains('is-on');
-}
-
-// 捕获阶段挂在 document 上：真实按钮（播放/上传/换空间）会先走自己的 handler，
-// 我们只在事件没有被标记为「已处理」时才抢锁。
-document.addEventListener('click', (e) => {
-  if (e.target?.closest?.('.hud-btn, .hud-range, .hud-track, .hud-panel--bar, input, button')) return;
-  tryRelock();
-}, true);
-
-// 也允许直接点画面中间补锁，覆盖触控板/合成点击
-document.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return;
-  if (e.target?.closest?.('.hud-btn, .hud-range, .hud-track, .hud-panel--bar, input, button')) return;
-  tryRelock();
-}, true);
-
-// 光标状态。
-//
-// 关键改动：光标一律隐藏（CSS 里 #scene { cursor: none }），不再用
-// "手掌 / 箭头" 表达状态。原因：
-//   1. 第一人称漫游里光标挡在画面正中，本身就碍事
-//   2. 浏览器在 pointer lock 失败时不会给任何视觉反馈，玩家只会看到
-//      一个莫名其妙的手掌图标，不知道该怎么办
-//   3. CSS 的 cursor 值表达不了"已锁定/未锁定"这个二元状态
-// 现在改成：光标永远隐藏，锁定与否靠屏底提示条 + 准星亮度表达。
-function setLockVisual(locked) {
-  // 光标在所有模式下都隐藏（见 style.css 的 #scene { cursor: none }），
-  // 所以不需要再用一个 class 去表达"锁定/未锁定"。
-  // 暂停状态的反馈由 is-ui-mode（画面中央显示「已暂停」）承担。
-  void locked;
-}
-
-// 鼠标模式：
-//   'locked'   指针已锁定，移动鼠标即转视角（标准第一人称）
-//   'drag'     指针锁定不可用，退化成按住左键拖拽
-// 把模式显式告诉用户，避免「为什么我得按住才能转」这种困惑。
-let pointerMode = 'drag';
-let lockFailCount = 0;
-
-document.addEventListener('pointerlockchange', () => {
-  const locked = document.pointerLockElement === canvas;
-  setLockVisual(locked);
-  pointerMode = locked ? 'locked' : 'drag';
-  if (locked) {
-    lockFailCount = 0;
-    hud.setStatus('');
-  } else if (started) {
-    hud.setStatus('鼠标已释放 · 点击画面继续');
-  }
-});
-
-// 指针锁定失败。
-// 有些环境（部分 Edge 版本、嵌入在受限容器里的页面）会持续拒绝 requestPointerLock。
-// 连续失败 3 次就承认这个事实，明确告诉用户走拖拽模式，而不是让他一直点。
-document.addEventListener('pointerlockerror', () => {
-  setLockVisual(false);
-  lockFailCount++;
-  if (!started) return;
-
-  // 这个环境拿不到指针锁定（典型情况：artifact 页面在 iframe 里，
-  // 父页没给 allow="pointer-lock"，浏览器会硬拒绝）。
-  // 失败一次就切到「免按住转向」：光标隐藏，移动鼠标即转视角，
-  // 靠近窗口边缘自动归位，手感接近指针锁定。
-  if (lockFailCount >= 1 && !controller?.isFreeLook?.()) {
-    pointerMode = 'freelook';
-    controller?.setFreeLook(true);
-    hud.setStatus('已开启免按住转向 · 直接移动鼠标即可转视角');
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && started && !document.querySelector('dialog[open]')) {
+    e.preventDefault();
+    setUiMode(!uiMode);
     return;
   }
-  pointerMode = 'freelook';
-  if (lockFailCount >= 4) {
-    hud.setStatus('移动鼠标转视角 · WASD 移动');
-  }
+  if (!started || e.repeat || uiMode || document.body.classList.contains('is-intro')) return;
+  if (e.code === 'KeyG') { e.preventDefault(); startTour(); }
+  else if (e.code === 'KeyH') { e.preventDefault(); toggleAudioOnly(); }
+  else if (e.code === 'KeyC') { e.preventDefault(); startCompare(); }
+  else if (e.code === 'KeyO' && SCENES[sceneIndex].id === 'ring') {
+    e.preventDefault();
+    const next = !orbit?.enabled;
+    hud.setOrbitEnabled(next);
+    audio.setRoomMode(next);
+    orbit?.setEnabled(next);
+    updateOrbitRoom();
+  } else if (tour && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) cancelTour();
 });
-
-/* ---------- ESC：暂停转向、放出鼠标 ----------
- *
- * 玩家需要 ESC 做什么：停下来、能看见鼠标、能点 HUD（换场景、调音量、上传音乐）。
- *
- * 两种环境要分开处理：
- *   - 指针锁定成功的环境：ESC 由浏览器自己退出指针锁，我只要同步状态
- *   - 免按住模式（artifact 的 iframe 里）：没有指针锁，ESC 浏览器不管，
- *     必须自己拦
- * 所以统一在这里处理，按一下切换「转向中 ↔ 可操作」。
- */
-function enterUiMode() {
-  if (uiMode) return;
-  uiMode = true;
-  controller?.pause();
-  controller?.setEnabled(false);   // 同时禁用 WASD，免得调滑块时角色乱跑
-  document.body.classList.add('is-ui-mode');
-  hud.setStatus('已暂停 · 点画面或再按 Esc 继续');
-}
-
-function exitUiMode() {
-  if (!uiMode) return;
-  uiMode = false;
-  controller?.setEnabled(true);
-  controller?.resume();
-  document.body.classList.remove('is-ui-mode');
-  hud.setStatus('');
-}
-
-window.addEventListener('keydown', (e) => {
-  if (e.code !== 'Escape' || !started) return;
-  // 指针锁定时 ESC 会先被浏览器用来退出锁，这里只管非锁定环境
-  if (document.pointerLockElement) return;
-  e.preventDefault();
-  if (uiMode) exitUiMode();
-  else enterUiMode();
-});
-
-// 模式键位：G 导览 / H 纯听觉 / C 快速对比。intro 卡开着时不响应。
-window.addEventListener('keydown', (e) => {
-  if (!started || e.repeat) return;
-  if (!document.body.classList.contains('is-intro')) {
-    if (e.code === 'KeyG') { e.preventDefault(); startTour(); return; }
-    if (e.code === 'KeyH') { e.preventDefault(); toggleAudioOnly(); return; }
-    if (e.code === 'KeyC') { e.preventDefault(); startCompare(); return; }
-    // WASD 任何移动意图取消导览
-    if (tour && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) cancelTour();
-  }
-});
-
-// 在 UI 模式里点画面（不是点按钮）就恢复
-canvas.addEventListener('click', () => {
-  if (uiMode) exitUiMode();
-});
-
-// 切场景时如果停在 UI 模式，要清掉，否则新场景进来是冻结的
-
+canvas.addEventListener('click', () => { if (uiMode) setUiMode(false); });
 
 /* ---------- 画质自适应 ----------
- *
  * 同一个页面在 Chrome 上 60fps、在 Edge 上卡成幻灯片，根因是两个浏览器
  * 的 WebGL 后端路径不同（Chrome 走 ANGLE/D3D11 的直通，Edge 有时落到
  * 更慢的合成路径）。这不是代码 bug，是运行环境差异，只能自适应。
@@ -850,6 +746,8 @@ function frame() {
   if (audio && controller) {
     audio.setListener(controller.position.x, controller.position.z);
     ambience?.setListener(controller.position.x, 1.5, controller.position.z);
+    ambience?.update(audio.getState().weights);
+    if (orbit?.enabled) updateOrbitRoom();
   }
   // 环绕音源：绕听者飞行 + 发光小球跟随。只有挂上音乐源后才动
   orbit?.update(dt, { x: controller?.position.x ?? 0, y: 1.5, z: controller?.position.z ?? 0 },
@@ -877,17 +775,20 @@ window.__acousticSpace = {
   get sceneData() { return authored; },
   get engine() { return engine; },
   get sceneIndex() { return sceneIndex; },
+  get hud() { return hud; },
+  get bgPlayEnabled() { return bgPlayEnabled; },
+  get uiMode() { return uiMode; },
   scenes: SCENES.map((s) => ({ id: s.id, label: s.label })),
   start,
   switchScene,
   startTour,
   startCompare,
   toggleAudioOnly,
+  togglePlay,
   get audioOnly() { return audioOnly; },
   get tourActive() { return !!tour; },
   get compareActive() { return !!compare; },
   get qualityLevel() { return qualityLevel; },
-  get pointerMode() { return pointerMode; },
   adaptQuality,
   inspect() {
     let meshes = 0, triangles = 0;

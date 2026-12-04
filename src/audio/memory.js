@@ -1,56 +1,55 @@
-/* ============================================================
-   用户音乐本地记忆（IndexedDB）
-   ============================================================
-
-   上传的音乐存浏览器本地数据库：每个访客自己的设备各存各的，
-   服务器（GitHub Pages）零存储、零带宽、零风险。下次打开
-   自动恢复，直到用户清浏览器数据。
-
-   配额：IndexedDB 一般给 500MB+，一首歌几 MB 毫无压力。
-   ============================================================ */
-
+/* 用户歌曲只存访客自己的 IndexedDB；与声学包共用库、分开仓库。 */
 const DB_NAME = 'acoustic-space-music';
 const STORE = 'tracks';
 
-function openDB() {
-  return new Promise((resolve, reject) => {
-    if (!('indexedDB' in window)) { reject(new Error('无 IndexedDB')); return; }
-    const req = indexedDB.open(DB_NAME, 1);
+async function openDB() {
+  if (!('indexedDB' in window)) throw new Error('无 IndexedDB');
+  const read = (version) => new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, version);
     req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(STORE)) {
-        req.result.createObjectStore(STORE);
-      }
+      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('本地存储等待其他页面关闭'));
   });
+  const db = await read();
+  if (db.objectStoreNames.contains(STORE)) return db;
+  const nextVersion = db.version + 1;
+  db.close();
+  return read(nextVersion);
 }
 
 export async function saveTrack(name, arrayBuffer) {
   try {
     const db = await openDB();
-    await new Promise((resolve, reject) => {
+    const stored = await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
       tx.objectStore(STORE).put({ name, data: arrayBuffer, savedAt: Date.now() }, 'last');
-      tx.oncomplete = resolve;
+      tx.oncomplete = () => resolve(true);
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
     });
-    return true;
-  } catch {
-    return false;   // 隐私模式/配额满：静默降级为「不记住」
+    db.close();
+    return stored;
+  } catch (error) {
+    console.warn('[storage] 歌曲保存失败', error.message);
+    return false;
   }
 }
 
 export async function loadTrack() {
   try {
     const db = await openDB();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readonly');
-      const req = tx.objectStore(STORE).get('last');
+    const track = await new Promise((resolve, reject) => {
+      const req = db.transaction(STORE, 'readonly').objectStore(STORE).get('last');
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => reject(req.error);
     });
-  } catch {
+    db.close();
+    return track;
+  } catch (error) {
+    console.warn('[storage] 歌曲读取失败', error.message);
     return null;
   }
 }

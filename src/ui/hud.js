@@ -174,7 +174,7 @@ export function createHUD(root, callbacks = {}) {
   pathRow.append(pathCircle, pathLiss);
 
   const dualRow = el('div', 'hud-orbit-row');
-  dualRow.append(el('span', 'hud-orbit-name', '双源对转'));
+  dualRow.append(el('span', 'hud-orbit-name', '双声道对转'));
   const dualToggle = el('button', 'hud-btn hud-orbit-dual', '关');
   dualToggle.type = 'button';
   dualRow.append(dualToggle);
@@ -273,13 +273,14 @@ export function createHUD(root, callbacks = {}) {
 
   // ---------- 准星 ----------
   const crosshair = el('div', 'hud-crosshair');
-  crosshair.setAttribute('aria-hidden', 'true');
+  // 固定第三人称视角，不显示第一人称准星。
+  crosshair.hidden = true;
   crosshair.append(el('span', 'hud-crosshair-ring'), el('span', 'hud-crosshair-dot'));
 
   // ---------- 交互提示 ----------
   const hint = el('div', 'hud-hint');
   hint.setAttribute('role', 'note');
-  hint.textContent = 'WASD 移动 · 按住鼠标拖动观察 · Shift 快走';
+  hint.textContent = 'WASD 移动 · Shift 快走 · 固定跟随视角';
 
   // ---------- 左下：位置 + 权重 ----------
   const zonePanel = el('div', 'hud-panel hud-panel--zone');
@@ -451,7 +452,7 @@ export function createHUD(root, callbacks = {}) {
   on(window, 'pointercancel', releaseAll);
   on(window, 'blur', releaseAll);
 
-  const mobileLook = el('div', 'hud-mobile-look', '在画面空白处拖动可转动视角');
+  const mobileLook = el('div', 'hud-mobile-look', '摇杆或方向键移动 · 镜头固定跟随');
   mobile.append(mobileNote, dpad, mobileLook);
 
   // 「建议使用桌面浏览器」提示条：只给进来最初 8 秒看，之后淡出。
@@ -509,14 +510,14 @@ export function createHUD(root, callbacks = {}) {
   const introLead = el(
     'p',
     'hud-intro-lead',
-    '在一座空教堂里，听声音如何跟着你的脚步改变形状。'
+    '在六个空间里移动，听同一首歌的混响、清晰度与方向如何改变。'
   );
   const introKeys = el('ul', 'hud-intro-keys');
   [
     ['WASD', '移动'],
-    ['按住鼠标拖动', '观察四周'],
+    ['固定跟随镜头', '观察四周'],
     ['Shift', '快走'],
-    ['Esc', '释放鼠标'],
+    ['Esc', '暂停 / 操作面板'],
   ].forEach((pair) => {
     const li = el('li', 'hud-intro-key');
     li.append(el('span', 'hud-kbd', pair[0]), el('span', 'hud-key-text', pair[1]));
@@ -552,14 +553,14 @@ export function createHUD(root, callbacks = {}) {
   const helpKeys = el('dl', 'hud-dialog-keys');
   [
     ['WASD', '移动'],
-    ['拖动 / 锁定', '转视角'],
+    ['固定跟随镜头', '第三人称观察'],
     ['Shift', '快走'],
     ['空格', '播放 / 暂停'],
     ['Tab', '换空间'],
     ['G', '导览模式'],
     ['H', '纯听觉模式'],
     ['C', '快速对比'],
-    ['Esc', '暂停 / 释放鼠标'],
+    ['Esc', '暂停 / 操作面板'],
   ].forEach((pair) => {
     helpKeys.append(
       el('dt', 'hud-kbd', pair[0]),
@@ -751,7 +752,7 @@ export function createHUD(root, callbacks = {}) {
 
   on(audioOnlyBtn, 'click', (e) => {
     e.currentTarget.blur();
-    setAudioOnlyUI(!audioOnly);
+    if (typeof cb.onAudioOnly === 'function') cb.onAudioOnly();
   });
 
   // Tab 键呼出/关闭场景列表（原为循环切换），省得切出鼠标去点
@@ -982,6 +983,14 @@ export function createHUD(root, callbacks = {}) {
     },
     setAudioOnly(onState) {
       setAudioOnlyUI(onState);
+    },
+    setOrbitEnabled(on) {
+      setOrbitUI(on);
+    },
+    setOrbitAvailable(available, message = '') {
+      orbitToggle.disabled = !available;
+      orbitToggle.title = available ? '8D 环绕 (O)' : message;
+      orbitPanel.title = message;
     },
 
     /** 导览提示：zone 面板上方浮出，空串隐藏 */

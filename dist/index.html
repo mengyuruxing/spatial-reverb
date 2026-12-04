@@ -38232,12 +38232,13 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
   // 出生朝向的正弦余弦（视角恒定的基准：相机永远从这个方位看球）
   const SPAWN_SIN = Math.sin(yaw + Math.PI);
   const SPAWN_COS = Math.cos(yaw + Math.PI);
-  let orbitPitch = 0.32;   // 俯仰
+  let orbitPitch = 0.32;   // 固定俯仰
   let camDistance = 4.2;
 
   /* ---------- 输入状态 ---------- */
   const keys = new Set();
   let enabled = true;
+  const touchMove = { x: 0, z: 0 };
   const joy = { active: false, id: -1, cx: 0, cy: 0, x: 0, y: 0 };
 
   function collides(x, z) {
@@ -38300,7 +38301,8 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
 
   /* ---------- 键盘（桌面白送，映射到同一移动矢量） ---------- */
   const onKeyDown = (e) => {
-    if (e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA') return;
+    if (e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA' || !enabled) return;
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight'].includes(e.code)) e.preventDefault();
     keys.add(e.code);
   };
   const onKeyUp = (e) => keys.delete(e.code);
@@ -38322,10 +38324,11 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
   new Vector3();
   function update(dt) {
     // 输入合成：键盘 + 摇杆
+    if (!enabled) return;
     let f = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
     let r = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-    f += -joy.y;   // 摇杆上推 = 前进
-    r += joy.x;
+    f += -joy.y + touchMove.z;
+    r += joy.x + touchMove.x;
     const mag = Math.hypot(f, r);
     if (mag > 1) { f /= mag; r /= mag; }
 
@@ -38335,7 +38338,7 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     const rx = -fz, rz = fx;                        // 屏幕右方
     const vx = fx * f + rx * r;
     const vz = fz * f + rz * r;
-    const speed = CAMERA.walkSpeed * 1.05;
+    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? CAMERA.runSpeed : CAMERA.walkSpeed) * 1.05;
     const tx = vx * speed;
     const tz = vz * speed;
 
@@ -38384,7 +38387,17 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     reset(p, _y) {
       position.set(p[0], 0, p[2]);
       velocity.set(0, 0, 0);
+      touchMove.x = 0; touchMove.z = 0;
+      joy.active = false; joy.x = 0; joy.y = 0;
+      joyBase.classList.remove('is-active');
     },
+    setMoveOverride(dir, active) {
+      if (dir === 'forward') touchMove.z = active ? 1 : (touchMove.z > 0 ? 0 : touchMove.z);
+      else if (dir === 'back') touchMove.z = active ? -1 : (touchMove.z < 0 ? 0 : touchMove.z);
+      else if (dir === 'right') touchMove.x = active ? 1 : (touchMove.x > 0 ? 0 : touchMove.x);
+      else if (dir === 'left') touchMove.x = active ? -1 : (touchMove.x < 0 ? 0 : touchMove.x);
+    },
+    inspect() { return { enabled, position: position.toArray(), keys: [...keys], touchMove: { ...touchMove } }; },
     lock() {},
     unlock() {},
     pause() {},
@@ -42356,10 +42369,13 @@ function pbrMaterial(kind, opts = {}) {
     emissive = null,
     emissiveIntensity = 1,
     color = 0xffffff,
-    physical = needsPhysical(base),
+    physical = needsPhysical(base, opts),
     side = FrontSide,
     transparent = false,
     opacity = 1,
+    clearcoat,
+    clearcoatRoughness,
+    transmission,
     ...rest
   } = opts;
 
@@ -42405,8 +42421,9 @@ function pbrMaterial(kind, opts = {}) {
   return m;
 }
 
-function needsPhysical(base) {
-  return base.clearcoat != null || base.transmission != null;
+function needsPhysical(base, opts) {
+  return base.clearcoat != null || base.transmission != null
+    || opts.clearcoat != null || opts.clearcoatRoughness != null || opts.transmission != null;
 }
 
 /* 自发光面（灯、彩窗、出口标识）。
@@ -46742,180 +46759,189 @@ function buildRing() {
   };
 }
 
-/* ============================================================
-   环绕音源 · 8D 环绕的「声源是变量」
-   ============================================================
-
-   把 demo 音乐从固定位置的权重卷积里摘出来，挂到一个
-   绕听者飞行的 PannerNode 上。路径是利萨茹曲线：
-
-     x = R · sin(a · ratioX + phase)
-     z = R · sin(a · ratioZ)
-
-   圆圈是 ratioX=ratioZ=1 的特例；ratioZ=2 时走出 8 字。
-
-   双源对转：第二颗球反向转，只有它的 PannerNode 不挂音乐
-   而挂环境声层的一条副本——两颗球交叠时产生相位干涉，
-   这是「8D」视频里最让人上头的那种绕麻感。
-
-   状态机：main.js 每帧调 update(dt, listenerPos)，路径参数
-   由 HUD 控件写进来（速度/路径形状/双源开关）。
-   ============================================================ */
-
+/* Position-driven HRTF orbit. The fixed room chain is muted by its caller. */
 const TAU = Math.PI * 2;
 
-function createOrbitAudio({ getCtx, getMasterGain, onStatus }) {
+function createOrbitAudio({ getCtx, getMasterGain }) {
   let ctx = null;
-  let pannerA = null;
-  let pannerB = null;
+  let input = null;
+  let splitter = null;
   let gainA = null;
   let gainB = null;
-  let sourceNode = null;      // 音乐源接进来的入口
-
-  // 参数（HUD 可改）
+  let pannerA = null;
+  let pannerB = null;
+  let source = null;
+  let channels = 1;
+  let dual = false;
   let enabled = false;
-  let speed = 0.5;            // 圈/秒基数
-  let pathMode = 'lissajous'; // 'circle' | 'lissajous'
-  let dualSource = false;
-  let radius = 3.2;           // 环绕半径（相对听者/化身）
-
-  // 运行相位
+  let speed = 0.35;
+  let pathMode = 'circle';
   let phase = 0;
-  const posA = { x: 0, y: 1.7, z: 0 };
-  const posB = { x: 0, y: 1.7, z: 0 };
+  let orbA = null;
+  let orbB = null;
+  let wetConv = null;
+  let wetGain = null;
+  let wetZoneId = '';
+  let wetDualConnected = false;
+  const roomIRs = new Map();
+  const targetA = { x: 0, y: 1.7, z: 0 };
+  const targetB = { x: 0, y: 1.7, z: 0 };
 
-  function ensureNodes() {
-    if (ctx) return;
-    ctx = getCtx?.();
-    if (!ctx) return;
-    const master = getMasterGain?.();
-    if (!master) return;
-
-    pannerA = ctx.createPanner();
-    pannerA.panningModel = 'HRTF';
-    pannerA.distanceModel = 'inverse';
-    pannerA.refDistance = 1.2;
-    pannerA.rolloffFactor = 0.8;   // 环绕半径小，衰减要柔
-    pannerA.maxDistance = 30;
-    gainA = ctx.createGain();
-    gainA.gain.value = 1.0;
-    gainA.connect(pannerA);
-    pannerA.connect(master);
-
-    pannerB = ctx.createPanner();
-    pannerB.panningModel = 'HRTF';
-    pannerB.distanceModel = 'inverse';
-    pannerB.refDistance = 1.2;
-    pannerB.rolloffFactor = 0.8;
-    pannerB.maxDistance = 30;
-    gainB = ctx.createGain();
-    gainB.gain.value = 0.0;        // 双源关时静音
-    gainB.connect(pannerB);
-    pannerB.connect(master);
+  function createPanner() {
+    const node = ctx.createPanner();
+    node.panningModel = 'HRTF';
+    node.distanceModel = 'inverse';
+    node.refDistance = 1.2;
+    node.rolloffFactor = 0.8;
+    node.maxDistance = 30;
+    return node;
   }
 
-  // 把「音乐源」接进环绕链。musicOut 是 engine.js demo 的输出节点，
-  // 接入后音乐从固定权重卷积切换到飞行 PannerNode。
-  function attach(musicOut) {
+  function ensureNodes() {
+    if (ctx || !getCtx?.() || !getMasterGain?.()) return;
+    ctx = getCtx();
+    input = ctx.createGain();
+    input.gain.value = 0;
+    gainA = ctx.createGain();
+    gainB = ctx.createGain();
+    gainB.gain.value = 0;
+    pannerA = createPanner();
+    pannerB = createPanner();
+    splitter = ctx.createChannelSplitter(2);
+    input.connect(gainA);
+    input.connect(gainB);
+    gainA.connect(pannerA);
+    gainB.connect(pannerB);
+    pannerA.connect(getMasterGain());
+    pannerB.connect(getMasterGain());
+  }
+
+  function attach(node) {
     ensureNodes();
-    if (!ctx || !musicOut) return false;
-    detach();
-    sourceNode = musicOut;
-    musicOut.connect(gainA);
-    if (dualSource) musicOut.connect(gainB);
+    if (!ctx) return false;
+    source?.disconnect(input);
+    source = node;
+    source.connect(input);
     return true;
   }
 
-  function detach() {
-    if (sourceNode && gainA) {
-      try { sourceNode.disconnect(gainA); } catch { /* 已断开 */ }
-      try { sourceNode.disconnect(gainB); } catch { /* 已断开 */ }
-    }
-    sourceNode = null;
-  }
-
-  // 路径采样：mode 下的归一化圆/8字，双源 B 反向
-  function samplePath(t, out) {
-    const a = t * TAU * speed;
-    if (pathMode === 'lissajous') {
-      out.x = Math.sin(a) * radius;
-      out.z = Math.sin(a * 2 + Math.PI / 2) * radius * 0.7;
-    } else {
-      out.x = Math.cos(a) * radius;
-      out.z = Math.sin(a) * radius;
+  function setEnabled(value) {
+    ensureNodes();
+    enabled = !!value;
+    if (input) input.gain.value = enabled ? 1 : 0;
+    if (wetGain) wetGain.gain.value = enabled ? wetGain.gain.value : 0;
+    if (!enabled) {
+      orbA && (orbA.visible = false);
+      orbB && (orbB.visible = false);
     }
   }
 
-  function update(dt, listenerPos, orbA, orbB) {
-    if (!enabled || !ctx) return;
-    phase += dt;
-    samplePath(phase, posA);
-
-    // 位置 = 听者 + 路径偏移（音源绕「人」转，不是绕房间中心）
-    const ax = listenerPos.x + posA.x;
-    const az = listenerPos.z + posA.z;
-    posA.y = 1.7 + Math.sin(phase * speed * TAU * 0.5) * 0.8;   // 明显起伏，环绕立体化
-    if (pannerA) {
-      // AudioParam 平滑插值：直接 .value 赋值会逐帧跳变，
-      // HRTF 在跳变瞬间产生爆音/梳状滤波——8D「不明显」的技术根因之一。
-      // 时间常数 0.05s：比帧间隔长（平滑），比绕圈周期短（不失真）。
-      pannerA.positionX.setTargetAtTime(ax, ctx.currentTime, 0.05);
-      pannerA.positionY.setTargetAtTime(posA.y, ctx.currentTime, 0.05);
-      pannerA.positionZ.setTargetAtTime(az, ctx.currentTime, 0.05);
-    }
-    if (orbA) {
-      orbA.position.set(ax, posA.y, az);
-      orbA.visible = true;
-    }
-
-    // B 源：反向 + 半相位差
-    if (dualSource && pannerB) {
-      const a = -phase * TAU * speed + Math.PI;
-      posB.x = listenerPos.x + Math.cos(a) * radius;
-      posB.z = listenerPos.z + Math.sin(a) * radius;
-      posB.y = 1.7 - Math.sin(phase * speed * TAU * 0.5) * 0.4;
-      pannerB.positionX.setTargetAtTime(posB.x, ctx.currentTime, 0.05);
-      pannerB.positionY.setTargetAtTime(posB.y, ctx.currentTime, 0.05);
-      pannerB.positionZ.setTargetAtTime(posB.z, ctx.currentTime, 0.05);
-      if (orbB) { orbB.position.set(posB.x, posB.y, posB.z); orbB.visible = true; }
-    } else if (orbB) {
-      orbB.visible = false;
-    }
-  }
-
-  function setEnabled(on) {
-    enabled = on;
-    if (on) ensureNodes();
-    if (!on) {
-      phase = 0;
-      if (orbA) orbA.visible = false;
-      if (orbB) orbB.visible = false;
-    }
+  function setSourceChannels(count) {
+    channels = count >= 2 ? 2 : 1;
+    if (channels < 2) setParams({ newDual: false });
   }
 
   function setParams({ newSpeed, newPathMode, newDual }) {
-    if (Number.isFinite(newSpeed)) speed = Math.max(0.05, Math.min(2.0, newSpeed));
+    if (Number.isFinite(newSpeed)) speed = Math.max(0.05, Math.min(1.2, newSpeed));
     if (newPathMode === 'circle' || newPathMode === 'lissajous') {
-      if (newPathMode !== pathMode) phase = 0;   // 换路径归相位，避免跳变
+      if (newPathMode !== pathMode) phase = 0;
       pathMode = newPathMode;
     }
     if (typeof newDual === 'boolean') {
-      if (newDual !== dualSource && sourceNode) {
-        if (newDual) sourceNode.connect(gainB);
-        else { try { sourceNode.disconnect(gainB); } catch { /* noop */ } }
+      dual = newDual && channels === 2;
+      if (!gainB) return;
+      gainB.gain.value = dual ? 1 : 0;
+      if (dual) {
+        try { input.disconnect(gainA); } catch { /* No direct path in stereo mode. */ }
+        try { input.disconnect(gainB); } catch { /* No direct path in stereo mode. */ }
+        splitter.connect(gainA, 0);
+        splitter.connect(gainB, 1);
+        input.connect(splitter);
+      } else {
+        try { input.disconnect(splitter); } catch { /* Splitter has not been attached. */ }
+        splitter.disconnect();
+        input.connect(gainA);
+        input.connect(gainB);
       }
-      dualSource = newDual;
-      if (gainB) gainB.gain.value = newDual ? 0.85 : 0.0;
     }
   }
 
+  function setRoomIR(buffer, wetScale, zoneId) {
+    roomIRs.set(zoneId, { buffer, wetScale });
+  }
+
+  function setRoomWeights(weights) {
+    if (!ctx || !input) return;
+    const [zoneId, weight] = Object.entries(weights || {}).sort((a, b) => b[1] - a[1])[0] || [];
+    const ir = roomIRs.get(zoneId);
+    if (!ir) return;
+    if (!wetConv) {
+      wetConv = ctx.createConvolver();
+      wetConv.normalize = false;
+      wetGain = ctx.createGain();
+      wetGain.gain.value = 0;
+      pannerA.connect(wetConv);
+      wetConv.connect(wetGain);
+      wetGain.connect(getMasterGain());
+    }
+    if (wetZoneId !== zoneId) {
+      wetConv.buffer = ir.buffer;
+      wetZoneId = zoneId;
+    }
+    wetGain.gain.setTargetAtTime(enabled ? ir.wetScale * weight : 0, ctx.currentTime, 0.08);
+  }
+
+  function move(panner, target) {
+    const now = ctx.currentTime;
+    if (panner.positionX) {
+      panner.positionX.setTargetAtTime(target.x, now, 0.05);
+      panner.positionY.setTargetAtTime(target.y, now, 0.05);
+      panner.positionZ.setTargetAtTime(target.z, now, 0.05);
+    } else panner.setPosition(target.x, target.y, target.z);
+  }
+
+  function update(dt, listener, nextA, nextB) {
+    orbA = nextA || orbA;
+    orbB = nextB || orbB;
+    if (!enabled || !ctx) return;
+    phase += dt;
+    const a = phase * TAU * speed;
+    const circle = pathMode === 'circle';
+    targetA.x = listener.x + (circle ? Math.cos(a) : Math.sin(a)) * 3.2;
+    targetA.z = listener.z + (circle ? Math.sin(a) : Math.sin(a * 2 + Math.PI / 2) * 0.7) * 3.2;
+    targetA.y = 1.7 + Math.sin(a * 0.5) * 0.8;
+    move(pannerA, targetA);
+    if (orbA) { orbA.position.set(targetA.x, targetA.y, targetA.z); orbA.visible = true; }
+    if (dual) {
+      const b = -a + Math.PI;
+      targetB.x = listener.x + (circle ? Math.cos(b) : Math.sin(b)) * 3.2;
+      targetB.z = listener.z + (circle ? Math.sin(b) : Math.sin(b * 2 + Math.PI / 2) * 0.7) * 3.2;
+      targetB.y = 1.7 - Math.sin(a * 0.5) * 0.4;
+      move(pannerB, targetB);
+      if (wetConv && !wetDualConnected) {
+        pannerB.connect(wetConv);
+        wetDualConnected = true;
+      }
+      if (orbB) { orbB.position.set(targetB.x, targetB.y, targetB.z); orbB.visible = true; }
+    } else if (orbB) orbB.visible = false;
+  }
+
   return {
-    attach, detach, update, setEnabled, setParams,
+    attach, setEnabled, setParams, setSourceChannels, setRoomIR, setRoomWeights, update,
     get enabled() { return enabled; },
+    inspect() {
+      return {
+        enabled, dualSource: dual, dualAvailable: channels === 2, attached: !!source,
+        outputGain: input?.gain.value || 0, wetZoneId,
+        targets: [{ ...targetA }, { ...targetB }],
+        panners: [pannerA, pannerB].filter(Boolean).map((p) => ({ model: p.panningModel, x: p.positionX.value, y: p.positionY.value, z: p.positionZ.value })),
+      };
+    },
     dispose() {
-      detach();
-      [pannerA, pannerB].forEach((p) => p?.disconnect());
-      gainA?.disconnect(); gainB?.disconnect();
+      source?.disconnect(input);
+      for (const node of [input, splitter, gainA, gainB, pannerA, pannerB, wetConv, wetGain]) node?.disconnect();
+      roomIRs.clear();
+      ctx = null;
     },
   };
 }
@@ -47012,397 +47038,266 @@ function createSoundVis(scene, zones, getAvatarPos, getCameraPos) {
   return {
     update,
     setVisible(v) { group.visible = v; },
-    setOpacity(v) { opacity = Math.max(0.02, Math.min(1, v)); },
+    setOpacity(v) {
+      opacity = Math.max(0.02, Math.min(1, v));
+      directMat.opacity = opacity;
+      for (const { mat, zone } of zoneLines) mat.opacity = opacity * Math.min(1.6, (zone.weight || 0) * 2.2);
+    },
     get visible() { return group.visible; },
     dispose() {
       scene.remove(group);
-      zoneLines.forEach((z) => z.line.geometry.dispose());
+      directGeo.dispose();
+      directMat.dispose();
+      zoneLines.forEach((z) => { z.line.geometry.dispose(); z.mat.dispose(); });
     },
   };
 }
 
-/* ============================================================
-   用户音乐本地记忆（IndexedDB）
-   ============================================================
-
-   上传的音乐存浏览器本地数据库：每个访客自己的设备各存各的，
-   服务器（GitHub Pages）零存储、零带宽、零风险。下次打开
-   自动恢复，直到用户清浏览器数据。
-
-   配额：IndexedDB 一般给 500MB+，一首歌几 MB 毫无压力。
-   ============================================================ */
-
+/* 用户歌曲只存访客自己的 IndexedDB；与声学包共用库、分开仓库。 */
 const DB_NAME = 'acoustic-space-music';
 const STORE = 'tracks';
 
-function openDB() {
-  return new Promise((resolve, reject) => {
-    if (!('indexedDB' in window)) { reject(new Error('无 IndexedDB')); return; }
-    const req = indexedDB.open(DB_NAME, 1);
+async function openDB() {
+  if (!('indexedDB' in window)) throw new Error('无 IndexedDB');
+  const read = (version) => new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, version);
     req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(STORE)) {
-        req.result.createObjectStore(STORE);
-      }
+      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('本地存储等待其他页面关闭'));
   });
+  const db = await read();
+  if (db.objectStoreNames.contains(STORE)) return db;
+  const nextVersion = db.version + 1;
+  db.close();
+  return read(nextVersion);
 }
 
 async function saveTrack(name, arrayBuffer) {
   try {
     const db = await openDB();
-    await new Promise((resolve, reject) => {
+    const stored = await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
       tx.objectStore(STORE).put({ name, data: arrayBuffer, savedAt: Date.now() }, 'last');
-      tx.oncomplete = resolve;
+      tx.oncomplete = () => resolve(true);
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
     });
-    return true;
-  } catch {
-    return false;   // 隐私模式/配额满：静默降级为「不记住」
+    db.close();
+    return stored;
+  } catch (error) {
+    console.warn('[storage] 歌曲保存失败', error.message);
+    return false;
   }
 }
 
 async function loadTrack() {
   try {
     const db = await openDB();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readonly');
-      const req = tx.objectStore(STORE).get('last');
+    const track = await new Promise((resolve, reject) => {
+      const req = db.transaction(STORE, 'readonly').objectStore(STORE).get('last');
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => reject(req.error);
     });
-  } catch {
+    db.close();
+    return track;
+  } catch (error) {
+    console.warn('[storage] 歌曲读取失败', error.message);
     return null;
   }
 }
 
-/* 音效空间 · 音频引擎（Web Audio，不依赖 three.js）
- *
- * 信号链路：
- *   sourceBus ─┬─ dryGain ─────────────────────────┐
- *              └─ convolver×4 ─ wetGain×4 ──────────┴─ master ─ compressor ─ destination
- *
- * 说明：
- * - zones.json 只存声学参数（rt60 / preDelay / c80…），分区坐标由本文件的 ZONE_LAYOUTS 维护。
- * - 脉冲响应一律 normalize=false（实测默认 true 会把湿声压掉几十倍），
- *   湿声电平再由 wetTrim 统一补偿，避免削波。
- * - AudioContext 一律等用户手势再创建/恢复；createAudioEngine 阶段只做网络拉取与解码。
- */
-
-const ZONES_URL = 'audio/zones.json';
-// 单个二进制包：4 段 RIR + demo 音乐。直接请求 .wav 会被下载管理器（IDM/迅雷等）
-// 拦成"下载文件"，fetch 失败还弹窗；.bin + ArrayBuffer 不会被拦。
-const PACK_URL$1 = 'audio/pack.dat';
-const PACK_MAGIC = 'RIRPKG01';
-
-const WEIGHT_SMOOTH = 0.08; // 权重平滑时间常数（秒）
-// 湿声相对干声的电平。1.0 = 一样响；0.5 = 湿声比干声低 6dB。
-// 实测：教堂 RT60 5.5s 的 IR 归一化后，0.5 已经能清楚听到「房间」，
-// 再高就开始糊。0.62 是兼顾「听得见空间」和「音乐不变浑」的折中。
-const WET_MIX = 0.62;
-const DEFAULT_MASTER = 0.8;
-const DEFAULT_WET = 0.4;
-const FALLBACK_LOOP = 60; // 内置合成音乐循环长度（秒）
-const CHORD_LEN = 15; // 每个和弦持续 15 秒，4 个和弦 = 60 秒
-
-/* 分区坐标表：id 与 zones.json 里的 name 对应。
- * 坐标由几何决定，不能在音频模块里凭感觉写——换场景时由 main.js 通过
- * setZoneLayout() 注入实际坐标，这里的表只是保底默认值。 */
-const ZONE_LAYOUTS = {
-  cathedral: {
-    label: '大教堂',
-    zones: [
-      { id: 'entrance', label: '入口', position: [0, 0, -12], radius: 6, influence: 0.9 },
-      { id: 'nave', label: '中殿', position: [0, 0, -1], radius: 8, influence: 1 },
-      { id: 'side_aisle', label: '侧廊', position: [4.6, 0, 1.5], radius: 5.5, influence: 0.8 },
-      { id: 'altar', label: '祭坛', position: [0, 0, 12], radius: 7, influence: 1 },
-    ],
-  },
-  tunnel: {
-    label: '地下隧道',
-    zones: [
-      { id: 'entrance', label: '隧道口', position: [0, 0, 14], radius: 5, influence: 0.9 },
-      { id: 'middle', label: '中段', position: [0, 0, 0], radius: 7, influence: 1 },
-      { id: 'deep', label: '深处', position: [0, 0, -16], radius: 7, influence: 1.15 },
-    ],
-  },
-  bathroom: {
-    label: '浴室',
-    zones: [
-      { id: 'center', label: '中间', position: [0, 0, 0], radius: 0.62, influence: 1 },
-      { id: 'tub', label: '浴缸边', position: [0, 0, -0.2], radius: 0.58, influence: 1 },
-    ],
-  },
-  bedroom: {
-    label: '小房间',
-    zones: [
-      { id: 'bed', label: '床边', position: [0.95, 0, -0.9], radius: 1.00, influence: 1 },
-      { id: 'door', label: '门边', position: [-1.3, 0, 1.55], radius: 0.90, influence: 1 },
-      { id: 'window', label: '窗边', position: [0, 0, 1.55], radius: 0.90, influence: 1 },
-    ],
-  },
-};
-
-/* 内置合成音乐的和弦表（A 小调系，pad 频率 + 钢琴音阶） */
-const CHORDS = [
-  { pad: [110.0, 164.81, 220.0, 261.63], notes: [261.63, 329.63, 392.0, 493.88, 587.33] },
-  { pad: [87.31, 130.81, 174.61, 220.0], notes: [220.0, 261.63, 329.63, 392.0, 493.88] },
-  { pad: [130.81, 196.0, 246.94, 329.63], notes: [261.63, 329.63, 392.0, 493.88, 587.33] },
-  { pad: [98.0, 146.83, 196.0, 246.94], notes: [196.0, 246.94, 293.66, 392.0, 493.88] },
-];
-
-const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-const clamp01$1 = (v) => {
-  const n = typeof v === 'number' ? v : parseFloat(v);
-  return clamp(Number.isFinite(n) ? n : 0, 0, 1);
-};
-
-/* ---------------------------------------------------------------- 工具 */
-
-async function fetchArrayBuffer(url, onProgress) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`${url} 返回 ${res.status}`);
-      const total = Number(res.headers.get('content-length')) || 0;
-      if (!res.body) return res.arrayBuffer();
-      const reader = res.body.getReader();
-      const chunks = [];
-      let received = 0;
-      let lastTick = Date.now();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        received += value.length;
-        lastTick = Date.now();
-        if (onProgress && total) onProgress(received / total);
-        if (total && received >= total) break;
-      }
-      const out = new Uint8Array(received);
-      let off = 0;
-      for (const c of chunks) {
-        out.set(c, off);
-        off += c.length;
-      }
-      return out.buffer;
-    } catch (err) {
-      if (attempt === 2) throw err;
-      console.warn(`[audio] 下载中断（第 ${attempt + 1} 次），重试…`, err?.message);
-      await new Promise((r) => setTimeout(r, 1500));
-    }
-  }
-}
-
-/* 音频包本地缓存：第一次下载后存 IndexedDB，之后打开直接秒读。
-   8.9MB 在手机网络下要几十秒，这是「加载这么久」的根因；
-   缓存后第二次起不再走网络。 */
+/* 缓存键取音频包实际 SHA-256，换包即换键，不会复用旧 PCM。 */
 const PACK_DB = 'acoustic-space-music';
+const VERSION_URL = 'audio/pack-version.json';
+let packPromise = null;
+
 function idbPack(mode, key, value) {
   return new Promise((resolve) => {
+    let db;
+    const timer = setTimeout(() => { db?.close(); resolve(null); }, 15000);
+    let settled = false;
+    const done = (result) => { if (settled) return; settled = true; clearTimeout(timer); db?.close(); resolve(result); };
     try {
       const req = indexedDB.open(PACK_DB, 2);
       req.onupgradeneeded = () => {
-        if (!req.result.objectStoreNames.contains('pack')) {
-          req.result.createObjectStore('pack');
-        }
+        if (!req.result.objectStoreNames.contains('pack')) req.result.createObjectStore('pack');
       };
       req.onsuccess = () => {
-        const tx = req.result.transaction('pack', mode);
-        const st = tx.objectStore('pack');
-        const r = mode === 'readonly' ? st.get(key) : st.put(value, key);
-        r.onsuccess = () => resolve(mode === 'readonly' ? (r.result || null) : true);
-        r.onerror = () => resolve(null);
+        db = req.result;
+        try {
+          const r = db.transaction('pack', mode).objectStore('pack')[mode === 'readonly' ? 'get' : 'put'](...(mode === 'readonly' ? [key] : [value, key]));
+          r.onsuccess = () => done(mode === 'readonly' ? (r.result || null) : true);
+          r.onerror = () => done(null);
+        } catch { done(null); }
       };
-      req.onerror = () => resolve(null);
-    } catch { resolve(null); }
+      req.onerror = () => done(null);
+      req.onblocked = () => done(null);
+    } catch { done(null); }
   });
 }
 
-async function fetchArrayBufferCached(url, onProgress) {
-  // 先查本地缓存（命中则无网络请求，直接满进度）
-  const cached = await idbPack('readonly', 'pack.dat', null);
-  if (cached?.data) {
-    onProgress?.(1);
-    return cached.data;
+function parsePack(buffer) {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length < 12 || new TextDecoder().decode(bytes.subarray(0, 8)) !== 'RIRPKG01') {
+    throw new Error('音频包格式不正确');
   }
-  // 走压缩包 .z（9.4→6.1MB，省 36%），浏览器 DecompressionStream 解压
-  const zbuf = await fetchArrayBuffer(url + '.z', onProgress);
-  let buf = zbuf;
-  try {
-    if (typeof DecompressionStream !== 'undefined') {
-      const ds = new DecompressionStream('deflate');
-      const stream = new Blob([zbuf]).stream().pipeThrough(ds);
-      buf = await new Response(stream).arrayBuffer();
-    }
-  } catch (err) {
-    console.warn('[audio] 解压失败，退回原始包', err?.message);
+  const view = new DataView(buffer);
+  const count = view.getUint32(8, true);
+  if (count > 1000) throw new Error('音频包目录不正确');
+  let cursor = 12;
+  const entries = [];
+  for (let i = 0; i < count; i++) {
+    if (cursor + 2 > bytes.length) throw new Error('音频包目录不完整');
+    const nameLen = view.getUint16(cursor, true); cursor += 2;
+    if (cursor + nameLen + 8 > bytes.length) throw new Error('音频包目录不完整');
+    const name = new TextDecoder().decode(bytes.subarray(cursor, cursor + nameLen)); cursor += nameLen;
+    const offset = view.getUint32(cursor, true); cursor += 4;
+    const size = view.getUint32(cursor, true); cursor += 4;
+    entries.push({ name, offset, size });
   }
-  idbPack('readwrite', 'pack.dat', { data: buf, savedAt: Date.now() });
-  return buf;
+  const out = Object.create(null);
+  for (const e of entries) {
+    const start = cursor + e.offset;
+    if (start < cursor || start + e.size > bytes.length) throw new Error(`音频包条目越界：${e.name}`);
+    out[e.name] = buffer.slice(start, start + e.size);
+  }
+  return out;
 }
+
+async function download(onProgress) {
+  let compressed;
+  try {
+    const res = await fetch('audio/pack.dat.z');
+    if (!res.ok) throw new Error(`压缩音频包返回 ${res.status}`);
+    const total = Number(res.headers.get('content-length')) || 0;
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      if (total) onProgress?.(received / total);
+    }
+    const bytes = new Uint8Array(received);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+    compressed = bytes;
+    if (typeof DecompressionStream !== 'function') throw new Error('浏览器不支持压缩包解压');
+    return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+  } catch (error) {
+    console.warn('[audio] 压缩包读取失败，读取未压缩包', error.message);
+    const res = await fetch('audio/pack.dat');
+    if (!res.ok) throw new Error(`音频包返回 ${res.status}`);
+    return res.arrayBuffer();
+  }
+}
+
+function loadAudioPack(onProgress) {
+  if (packPromise) return packPromise;
+  packPromise = (async () => {
+    const response = await fetch(VERSION_URL, { cache: 'no-cache' });
+    if (!response.ok) throw new Error(`音频包版本返回 ${response.status}`);
+    const version = await response.json();
+    const key = `pack-${version.sha256}`;
+    const cached = await idbPack('readonly', key, null);
+    if (cached?.data) {
+      try {
+        const entries = parsePack(cached.data);
+        onProgress?.(1);
+        return entries;
+      } catch { /* Replaced below with the current download. */ }
+    }
+    const buffer = await download(onProgress);
+    const entries = parsePack(buffer);
+    await idbPack('readwrite', key, { data: buffer, savedAt: Date.now() });
+    return entries;
+  })().catch((error) => { packPromise = null; throw error; });
+  return packPromise;
+}
+
+/* 位置卷积引擎：用户音乐 → 干声 + 分区 IR → 主输出。
+ * zones.json 提供 IR 条目与标定；实际坐标由场景布局传入。
+ */
+
+const ZONES_URL = 'audio/zones.json';
+const WEIGHT_SMOOTH = 0.08;
+const DEFAULT_MASTER = 0.8;
+const DEFAULT_WET = 0.4;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const clamp01$1 = (v) => clamp(Number.isFinite(Number(v)) ? Number(v) : 0, 0, 1);
 
 async function fetchJson(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url} 返回 ${res.status}`);
-  return res.json();
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url} 返回 ${response.status}`);
+  return response.json();
 }
 
-/* 脉冲响应的总能量 Σh²。仅作为没有预计算增益时的兜底。 */
 function energyOf(buffer) {
-  let sum = 0;
+  let energy = 0;
   for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-    const data = buffer.getChannelData(ch);
-    for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+    for (const sample of buffer.getChannelData(ch)) energy += sample * sample;
   }
-  return sum;
+  return energy;
 }
 
-/* 切掉 IR 里的直达声。
- *
- * 为什么必须切：合成出来的 IR 在 preDelay 处有一个直达声脉冲，它本质上是
- * 一份「延迟了 12~75 ms 的原信号」。这条路径和 dryGain 并联，两路信号相位
- * 不同却内容相同，必出梳状滤波——听感是发闷、发空、有金属味，而且因为各
- * 分区 preDelay 不同，走动时梳齿位置还在移动。人耳把这种时变染色听成
- * 「声音在飘」，而不是「换了个房间」。
- *
- * 切掉之后湿声路径只剩反射与尾巴，和干声不再有相干成分，这才是标准的
- * 干湿混合：干声 = 声源本身，湿声 = 房间对它的响应。
- */
-function stripDirect(buffer, preDelaySec) {
-  const sr = buffer.sampleRate;
-  // 直达声是一段约 1.5 ms 的衰减脉冲，起点在 preDelay。多留 0.5 ms 余量，
-  // 但不超过第一条早期反射的典型到达时间（约 3 ms）。
-  const start = Math.max(0, Math.floor(preDelaySec * sr) - Math.floor(0.0005 * sr));
-  const end = Math.min(buffer.length, Math.floor(preDelaySec * sr) + Math.ceil(0.0022 * sr));
-  if (end <= start) return buffer;
-  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-    const data = buffer.getChannelData(ch);
-    for (let i = start; i < end; i++) data[i] = 0;
-  }
-  return buffer;
-}
-
-/* ---------------------------------------------------------------- 引擎 */
-
-async function createAudioEngine({ sceneId: initialSceneId = 'cathedral', onStatus = () => {}, zoneLayout = null } = {}) {
-  // sceneId 是可变的：切场景时整组换掉。参数本身不可赋值，单独存一份。
+async function createAudioEngine({ sceneId: initialSceneId = 'cathedral', onStatus = () => {}, zoneLayout = null, activate = false } = {}) {
   let sceneId = initialSceneId;
-  const emit = (type, message, extra) => {
-    try {
-      onStatus({ type, message, ...(extra || {}) });
-    } catch (err) {
-      console.warn('[audio] onStatus 回调异常', err);
-    }
-  };
-
-  const st = {
-    ready: false,
-    playing: false,
-    sceneId,
-    sourceName: '',
-    listener: [0, 0],
-    weights: {},
-    master: DEFAULT_MASTER,
-    wet: DEFAULT_WET,
-  };
-
-  let ctx = null; // 实时上下文：等用户手势才创建
-  let tempCtx = null; // 临时解码上下文：只用来 decodeAudioData
+  let ctx = null;
+  let externallySuspended = false; // 后台/暂停的许可由主程序统一仲裁
+  let tempCtx = null;
   let sourceBus = null;
   let dryGain = null;
   let masterGain = null;
+  let roomBus = null;
   let compressor = null;
   let wetGains = [];
-  let lastTargets = []; // 上次写入 wetGain 的目标值，用来避免逐帧重复排程
-  let irBuffers = {}; // zoneId -> AudioBuffer（切场景时整组换掉）
-  let irGain = {}; // zoneId -> 卷积增益估计
-  let wetComp = 1; // 湿声补偿系数（所有分区统一，保留分区之间的相对差异）
-  let zones = []; // 最终分区表（带实时 weight 字段）
+  let wetNodes = [];
+  let lastTargets = [];
+  let irBuffers = {};
+  let irGain = {};
+  let zones = [];
+  let zonesJson = null;
+  let packEntries = null;
   let disposed = false;
-  let starting = false; // 防止 play 重入
-  let zonesJson = null; // 缓存，切场景不必重新拉
-
-  // 播放状态
-  let demoBuffer = null;
-  let demoOffset = 0;
-  let demoFailed = false; // demo.wav 拉取失败标记（避免反复重试）
+  let starting = false;
   let userBuffer = null;
   let userName = '';
   let userOffset = 0;
-  let activeKind = null; // 'demo' | 'user'
-  let lastKind = null; // 停止前的音源类型：切文件时用来判断能否沿用位置
-  let activeNode = null; // 当前 AudioBufferSourceNode
-  let activeClock = 0; // ctx.currentTime 基准
-  let activeFrom = 0; // 起播时的缓冲偏移
+  let resumeAfterLoad = false;
+  let pendingAutoplay = false;
+  let activeNode = null;
+  let activeClock = 0;
+  let activeFrom = 0;
   let activeDuration = 0;
-  let activeLoop = false;
-  let synthOut = null;
-  let synthTimer = 0;
+  let roomMode = false;
+  let loadSerial = 0;
+  const st = { ready: false, playing: false, sceneId, sourceName: '', listener: [0, 0], weights: {}, master: DEFAULT_MASTER, wet: DEFAULT_WET };
 
-  /* ------------------------------------------------------------ 布局 */
-
-  function buildFallbackLayout(defs) {
-    const n = Math.max(1, defs.length);
-    const span = 16;
-    const step = n > 1 ? span / (n - 1) : 0;
-    return defs.map((d, i) => ({
-      id: d.name,
-      label: d.name,
-      position: [0, 0, -span / 2 + step * i],
-      radius: 6,
-      influence: 1,
-    }));
-  }
-
-  function resolveLayout(defs, layout, sceneKey) {
-    const preset = ZONE_LAYOUTS[sceneKey];
-    let list = (preset ? preset.zones : buildFallbackLayout(defs)).map((z) => ({ ...z }));
-    if (Array.isArray(layout)) {
-      for (const o of layout) {
-        if (!o || !o.id) continue;
-        const hit = list.find((z) => z.id === o.id);
-        if (hit) Object.assign(hit, o);
-        else {
-          list.push({
-            id: o.id,
-            label: o.label || o.id,
-            position: o.position || [0, 0, 0],
-            radius: o.radius ?? 6,
-            influence: o.influence ?? 1,
-          });
-        }
-      }
+  const emit = (type, message, extra = {}) => {
+    try { onStatus({ type, message, ...extra }); } catch (error) { console.warn('[audio] onStatus', error); }
+  };
+  const getTempContext = () => {
+    if (!tempCtx) {
+      const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      tempCtx = OC ? new OC(2, 1, 48000) : new (window.AudioContext || window.webkitAudioContext)();
     }
-    // 只保留 zones.json 里确实有脉冲响应的分区
-    return list.filter((z) => irBuffers[z.id]);
-  }
-
-  /* ------------------------------------------------------------ 上下文 */
-
-  function getTempContext() {
-    if (tempCtx) return tempCtx;
-    const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    if (OC) tempCtx = new OC(2, 1, 48000);
-    else tempCtx = new (window.AudioContext || window.webkitAudioContext)();
     return tempCtx;
-  }
-
-  async function decodeBuffer(bytes) {
+  };
+  const decodeBuffer = (bytes) => new Promise((resolve, reject) => {
     const target = ctx || getTempContext();
-    // iOS Safari 的 decodeAudioData 只支持老式回调签名，包一层 Promise
-    // 并做能力检测：现代浏览器直接走 Promise 形式。
-    if (target.decodeAudioData.length === 1 || !target.decodeAudioData.length) {
-      return target.decodeAudioData(bytes);
-    }
-    return new Promise((resolve, reject) => {
-      target.decodeAudioData(bytes, resolve, reject);
-    });
-  }
+    try {
+      const pending = target.decodeAudioData(bytes, resolve, reject);
+      if (pending?.then) pending.then(resolve, reject);
+    } catch (error) { reject(error); }
+  });
+  const lvlDry = (w) => Math.cos(clamp01$1(w) * Math.PI / 2);
+  const lvlWet = (w) => Math.sin(clamp01$1(w) * Math.PI / 2);
 
-  /* 创建实时上下文并搭好整条链路（必须在用户手势内调用） */
   function ensureContext() {
     if (disposed) throw new Error('音频引擎已释放');
     if (!ctx) {
@@ -47410,930 +47305,470 @@ async function createAudioEngine({ sceneId: initialSceneId = 'cathedral', onStat
       if (!AC) throw new Error('当前浏览器不支持 Web Audio API');
       ctx = new AC({ latencyHint: 'interactive' });
       buildGraph();
+      ctx.onstatechange = () => {
+        if (ctx.state === 'running' && pendingAutoplay && userBuffer && !st.playing) {
+          pendingAutoplay = false;
+          startBuffer(userBuffer, userOffset);
+          emit('play', `正在播放 ${userName}`);
+        }
+      };
     }
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    if (!externallySuspended && ctx.state === 'suspended') ctx.resume().catch(() => {});
     return ctx;
   }
 
   function buildGraph() {
     sourceBus = ctx.createGain();
-    sourceBus.gain.value = 1;
-
     dryGain = ctx.createGain();
-    dryGain.gain.value = lvlDry(st.wet);
-
     masterGain = ctx.createGain();
-    masterGain.gain.value = st.master;
-
+    roomBus = ctx.createGain();
     compressor = ctx.createDynamicsCompressor();
-    // 阈值别设太低：-14dB + 4:1 会把音乐持续压死，产生一种"沙沙"的
-    // 起伏感（用户听到的底噪有一部分来自这里，不只是 IR 的问题）。
-    // 改成只削峰、不压缩，动态保留下来。
+    dryGain.gain.value = lvlDry(st.wet);
+    masterGain.gain.value = st.master;
     compressor.threshold.value = -6;
     compressor.knee.value = 12;
     compressor.ratio.value = 2;
     compressor.attack.value = 0.006;
-    compressor.release.value = 0.20;
-
+    compressor.release.value = 0.2;
     sourceBus.connect(dryGain);
     dryGain.connect(masterGain);
-
-    // 湿声链路在 buildWetChain 里搭（切场景会整组重建）
-    if (zones.length) buildWetChain();
-
+    roomBus.connect(masterGain);
     masterGain.connect(compressor);
     compressor.connect(ctx.destination);
-    applyWeights(true);
+    if (zones.length) buildWetChain();
   }
 
-  /* ------------------------------------------------------------ 权重 */
-
-  function computeWeights() {
-    const [lx, lz] = st.listener;
-    const raw = zones.map((z) => {
-      const dx = lx - z.position[0];
-      const dz = lz - z.position[2];
-      const denom = dx * dx + dz * dz + z.radius * z.radius * 0.16;
-      return (z.influence * z.influence) / (denom || 1e-6);
-    });
-    const sum = raw.reduce((a, b) => a + b, 0);
-    const weights = {};
-    zones.forEach((z, i) => {
-      const w = sum > 0 ? raw[i] / sum : 1 / Math.max(1, zones.length);
-      weights[z.id] = w;
-      z.weight = w; // 同一份对象，HUD 直接读就能拿到实时权重
-    });
-    st.weights = weights;
-    applyWeights(false);
-  }
-
-  /* 把权重写进 wetGain：wetGain 同时承担「位置权重」与「湿声比例」 */
-  function applyWeights(force) {
+  function applyWeights(force = false) {
     if (!ctx || wetGains.length !== zones.length) return;
     const now = ctx.currentTime;
-    const wetLevel = lvlWet(st.wet);
-    zones.forEach((z, i) => {
-      const g = wetGains[i];
-      // per-zone 归一化 × 位置权重 × 干湿比例
-      const target = z.weight * wetLevel * (z.wetScale ?? wetComp);
-      // 用上次的目标值做比较：读 g.gain.value 拿到的是平滑后的当前值，会一直差一点点，
-      // 导致每帧都排一次 setTargetAtTime，自动化事件越积越多。
-      if (!force && Math.abs(lastTargets[i] - target) < 0.0008) return;
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      const target = roomMode ? 0 : (z.weight || 0) * lvlWet(st.wet) * z.wetScale;
+      if (!force && Math.abs(lastTargets[i] - target) < 0.0008) continue;
       lastTargets[i] = target;
-      g.gain.cancelScheduledValues(now);
-      g.gain.setTargetAtTime(target, now, WEIGHT_SMOOTH);
-    });
+      wetGains[i].gain.cancelScheduledValues(now);
+      wetGains[i].gain.setTargetAtTime(target, now, WEIGHT_SMOOTH);
+    }
   }
 
   function setListener(x, z) {
     st.listener[0] = Number.isFinite(+x) ? +x : 0;
     st.listener[1] = Number.isFinite(+z) ? +z : 0;
-    computeWeights();
+    const raw = zones.map((zone) => {
+      const dx = st.listener[0] - zone.position[0];
+      const dz = st.listener[1] - zone.position[2];
+      return zone.influence ** 2 / (dx * dx + dz * dz + zone.radius ** 2 * 0.16 || 1e-6);
+    });
+    const sum = raw.reduce((a, b) => a + b, 0);
+    st.weights = {};
+    for (let i = 0; i < zones.length; i++) {
+      zones[i].weight = sum > 0 ? raw[i] / sum : 1 / zones.length;
+      st.weights[zones[i].id] = zones[i].weight;
+    }
+    applyWeights();
   }
 
-  function setMaster(volume01) {
-    st.master = clamp01$1(volume01);
-    if (masterGain) masterGain.gain.setTargetAtTime(st.master, ctx.currentTime, 0.03);
-  }
-
-  // 等功率交叉：dry = cos(θ), wet = sin(θ)。线性交叉（1-wet / wet）在中点会让
-  // 总电平掉到 -3 dB 以下，听感是「拧大混响音乐就变小声」，容易被当成混响不够。
-  const lvlDry = (w) => Math.cos((clamp01$1(w) * Math.PI) / 2);
-  const lvlWet = (w) => Math.sin((clamp01$1(w) * Math.PI) / 2);
-
-  function setWet(wet01) {
-    st.wet = clamp01$1(wet01);
-    if (dryGain) dryGain.gain.setTargetAtTime(lvlDry(st.wet), ctx.currentTime, 0.05);
-    applyWeights(true);
-  }
-
-  /* ------------------------------------------------------------ 合成 fallback */
-
-  function scheduleChord(t0, index) {
-    const chord = CHORDS[index % CHORDS.length];
-    chord.pad.forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      osc.type = i % 2 ? 'triangle' : 'sine';
-      osc.frequency.value = freq;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(0.016, t0 + 2.5);
-      g.gain.setValueAtTime(0.016, t0 + CHORD_LEN - 2.5);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + CHORD_LEN);
-      osc.connect(g);
-      g.connect(synthOut);
-      osc.start(t0);
-      osc.stop(t0 + CHORD_LEN + 0.1);
+  function resolveLayout(defs, layout) {
+    if (!Array.isArray(layout)) throw new Error(`场景 ${sceneId} 缺少几何分区坐标`);
+    const byId = new Map(layout.map((z) => [z.id, z]));
+    return defs.map((def) => {
+      const actual = byId.get(def.name);
+      if (!actual) throw new Error(`场景 ${sceneId} 缺少分区 ${def.name}`);
+      return {
+        ...actual, id: def.name, label: actual.label || def.name,
+        rt60: def.rt60,
+        wetScale: Number.isFinite(def.wetGain) ? def.wetGain
+          : (irGain[def.name] > 0 ? 0.5 / Math.sqrt(Math.sqrt(irGain[def.name])) : 0),
+        weight: 0,
+      };
     });
   }
 
-  function scheduleNote(t0, freq, peak) {
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.value = freq;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(peak, t0 + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.4);
-    osc.connect(g);
-    g.connect(synthOut);
-    osc.start(t0);
-    osc.stop(t0 + 2.5);
-
-    const osc2 = ctx.createOscillator();
-    osc2.type = 'sine';
-    osc2.frequency.value = freq * 2; // 二次泛音
-    const g2 = ctx.createGain();
-    g2.gain.setValueAtTime(0.0001, t0);
-    g2.gain.exponentialRampToValueAtTime(peak * 0.25, t0 + 0.006);
-    g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.1);
-    osc2.connect(g2);
-    g2.connect(synthOut);
-    osc2.start(t0);
-    osc2.stop(t0 + 1.2);
-  }
-
-  function schedulePulse(t0, strong) {
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.value = 55;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(strong ? 0.028 : 0.016, t0 + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.5);
-    osc.connect(g);
-    g.connect(synthOut);
-    osc.start(t0);
-    osc.stop(t0 + 0.6);
-  }
-
-  /* 60 秒可循环的轻氛围音乐：和弦 pad + 每 4 秒一个钢琴音 + 每秒一次低频脉冲 */
-  function startSynth() {
-    stopSynth();
-    synthOut = ctx.createGain();
-    synthOut.gain.value = 1;
-    synthOut.connect(sourceBus);
-    const s = { nextChord: ctx.currentTime + 0.05, chord: 0, nextNote: ctx.currentTime + 0.1, step: 0, nextPulse: ctx.currentTime + 0.1, pulse: 0 };
-    // 排程器：提前 1.5 秒把音符挂上，标签页被节流也不会断音
-    const tick = () => {
-      if (!ctx || ctx.state !== 'running') return;
-      const horizon = ctx.currentTime + 1.5;
-      while (s.nextChord < horizon) {
-        scheduleChord(s.nextChord, s.chord);
-        s.chord = (s.chord + 1) % CHORDS.length;
-        s.nextChord += CHORD_LEN;
-      }
-      while (s.nextNote < horizon) {
-        const chord = CHORDS[s.chord % CHORDS.length];
-        const freq = chord.notes[(s.step * 3 + 1) % chord.notes.length];
-        scheduleNote(s.nextNote, freq, 0.1);
-        s.step += 1;
-        s.nextNote += 4;
-      }
-      while (s.nextPulse < horizon) {
-        schedulePulse(s.nextPulse, s.pulse % 4 === 0);
-        s.pulse += 1;
-        s.nextPulse += 1; // 60 BPM
-      }
-    };
-    tick(); // 立刻排首拍，不等第一次 interval
-    synthTimer = window.setInterval(tick, 250);
-  }
-
-  function stopSynth() {
-    if (synthTimer) {
-      window.clearInterval(synthTimer);
-      synthTimer = 0;
-    }
-    if (synthOut) {
-      try {
-        synthOut.disconnect();
-      } catch (err) {
-        /* 已断开 */
-      }
-      synthOut = null;
-    }
-  }
-
-  /* ------------------------------------------------------------ 播放控制 */
-
-  function elapsed() {
-    if (!activeKind || !ctx) return 0;
-    return ctx.currentTime - activeClock + activeFrom;
-  }
-
-  function saveOffset() {
-    const t = elapsed();
-    if (activeKind === 'demo') demoOffset = activeLoop ? t % Math.max(1, activeDuration) : Math.min(t, activeDuration);
-    else if (activeKind === 'user') userOffset = Math.min(t, activeDuration);
-  }
-
-  function stopCurrent() {
-    saveOffset();
-    if (activeNode) {
-      activeNode.onended = null;
-      try {
-        activeNode.stop();
-      } catch (err) {
-        /* 已经停了 */
-      }
-      try {
-        activeNode.disconnect();
-      } catch (err) {
-        /* 已断开 */
-      }
-      activeNode = null;
-    }
-    stopSynth();
-    if (activeKind) lastKind = activeKind;
-    activeKind = null;
-  }
-
-  function startBuffer(buffer, offset, loop, kind) {
-    stopCurrent();
-    const node = ctx.createBufferSource();
-    node.buffer = buffer;
-    node.loop = !!loop;
-    node.connect(sourceBus);
-    const from = clamp(offset, 0, Math.max(0, buffer.duration - 0.01));
-    node.start(0, from);
-    activeNode = node;
-    activeKind = kind;
-    activeFrom = from;
-    activeDuration = buffer.duration;
-    activeLoop = !!loop;
-    activeClock = ctx.currentTime;
-    node.onended = () => {
-      if (activeNode !== node) return;
-      activeNode = null;
-      activeKind = null;
-      st.playing = false;
-      if (kind === 'user') userOffset = 0;
-      else demoOffset = 0;
-      emit('ended', '播放结束');
-    };
-    st.playing = true;
-  }
-
-  function startSynthPlayback() {
-    stopCurrent();
-    startSynth();
-    activeKind = 'demo';
-    activeFrom = 0;
-    activeDuration = FALLBACK_LOOP;
-    activeLoop = true;
-    activeClock = ctx.currentTime;
-    st.playing = true;
-  }
-
-  async function ensureRunning() {
-    ensureContext();
-    if (ctx.state !== 'running') {
-      try {
-        await ctx.resume();
-      } catch (err) {
-        /* 仍未激活 */
-      }
-    }
-    if (ctx.state !== 'running') {
-      emit('error', '浏览器拦截了自动播放，请先点击页面再播放');
-      throw new Error('AudioContext 未运行，请先点击页面');
-    }
-  }
-
-  /* ------------------------------------------------------------ 二进制包 */
-
-  // 解析 pack.bin：magic + 条目表 + 连续数据区。返回 name -> ArrayBuffer 切片。
-  function parsePack(buffer) {
-    const bytes = new Uint8Array(buffer);
-    const magic = new TextDecoder().decode(bytes.subarray(0, 8));
-    if (magic !== PACK_MAGIC) throw new Error(`音频包格式不匹配（${magic}）`);
-    const view = new DataView(buffer);
-    const count = view.getUint32(8, true);
-    let cursor = 12;
-    const entries = [];
-    for (let i = 0; i < count; i++) {
-      const nameLen = view.getUint16(cursor, true); cursor += 2;
-      const name = new TextDecoder().decode(bytes.subarray(cursor, cursor + nameLen)); cursor += nameLen;
-      const offset = view.getUint32(cursor, true); cursor += 4;
-      const size = view.getUint32(cursor, true); cursor += 4;
-      entries.push({ name, offset, size });
-    }
-    const dataStart = cursor;
-    const out = {};
-    for (const e of entries) {
-      out[e.name] = buffer.slice(dataStart + e.offset, dataStart + e.offset + e.size);
-    }
-    return out;
-  }
-
-  let packEntries = null;
-  async function getPackEntries() {
-    if (packEntries) return packEntries;
-    emit('loading', '正在读取音频包…', { progress: 0 });
-    const buffer = await fetchArrayBufferCached(PACK_URL$1, (p) => {
-      emit('loading', '正在读取音频包…', { progress: p });
-    });
-    packEntries = parsePack(buffer);
-    return packEntries;
-  }
-
-  async function loadDemoBuffer() {
-    if (demoBuffer) return demoBuffer;
-    if (demoFailed) return null; // 只试一次，失败就固定走合成 fallback
-    try {
-      emit('loading', '正在加载 demo 音乐…', { progress: 0 });
-      const pack = await getPackEntries();
-      const bytes = pack.demo;
-      if (!bytes) throw new Error('音频包里没有 demo');
-      demoBuffer = await decodeBuffer(bytes.slice(0));
-      emit('ready', 'demo 音乐已就绪', { progress: 1 });
-    } catch (err) {
-      demoBuffer = null;
-      demoFailed = true;
-      emit('error', `demo 音乐加载失败（${err.message}），改用内置合成音乐`);
-    }
-    return demoBuffer;
-  }
-
-  async function playDemo() {
-    if (!st.ready) throw new Error('音频尚未加载完成，无法播放 demo');
-    if (disposed) throw new Error('音频引擎已释放');
-    if (starting) return;
-    starting = true;
-    try {
-      await ensureRunning();
-      demoBuffer = demoBuffer || await loadDemoBuffer();
-      if (demoBuffer) {
-        st.sourceName = 'demo.wav';
-        startBuffer(demoBuffer, demoOffset, true, 'demo');
-      } else {
-        st.sourceName = 'demo（内置合成）';
-        startSynthPlayback();
-      }
-      emit('play', `正在播放 ${st.sourceName}`);
-    } finally {
-      starting = false;
-    }
-  }
-
-  function pauseDemo() {
-    if (activeKind !== 'demo') return;
-    pause();
-  }
-
-  async function loadUserFile(file) {
-    if (!file) throw new Error('没有收到文件');
-    if (disposed) throw new Error('音频引擎已释放');
-    const wasPlaying = st.playing;
-    if (wasPlaying) stopCurrent(); // stopCurrent 会把当前播放位置存进 userOffset / demoOffset
-    try {
-      emit('loading', `正在解码 ${file.name}…`, { kind: 'user', progress: 0 });
-      const bytes = await file.arrayBuffer();
-      const buffer = await decodeBuffer(bytes);
-      userBuffer = buffer;
-      userName = file.name;
-      st.sourceName = file.name;
-      // 切文件保留当前位置：旧位置落在新文件时长内就接着播，超了就从头
-      const prev = lastKind === 'user' ? userOffset : demoOffset;
-      const keep = prev < buffer.duration ? prev : 0;
-      userOffset = clamp(keep, 0, Math.max(0, buffer.duration - 0.01));
-      emit('ready', `已载入 ${file.name}（${buffer.duration.toFixed(1)} 秒）`, { kind: 'user', progress: 1 });
-      if (wasPlaying) {
-        startBuffer(userBuffer, userOffset, false, 'user');
-        emit('play', `正在播放 ${userName}`);
-      } else {
-        st.playing = false;
-      }
-    } catch (err) {
-      st.playing = false;
-      emit('error', `文件解码失败：${err.message}`);
-      throw err;
-    }
-  }
-
-  async function play() {
-    if (!st.ready) throw new Error('音频尚未加载完成，无法播放');
-    if (disposed) throw new Error('音频引擎已释放');
-    if (st.playing) return; // 防重入：已有音源在播就不重复起
-    if (starting) return;
-    starting = true;
-    try {
-      await ensureRunning();
-      if (userBuffer) {
-        startBuffer(userBuffer, userOffset, false, 'user');
-        emit('play', `正在播放 ${userName}`);
-      } else {
-        // 没有用户文件就播 demo（demo.wav 优先，取不到走内置合成）
-        demoBuffer = demoBuffer || (await loadDemoBuffer());
-        if (demoBuffer) {
-          st.sourceName = 'demo.wav';
-          startBuffer(demoBuffer, demoOffset, true, 'demo');
-        } else {
-          st.sourceName = 'demo（内置合成）';
-          startSynthPlayback();
-        }
-        emit('play', `正在播放 ${st.sourceName}`);
-      }
-    } finally {
-      starting = false;
-    }
-  }
-
-  function pause() {
-    if (!st.playing) return;
-    stopCurrent();
-    st.playing = false;
-    emit('pause', '已暂停');
-  }
-
-  function getState() {
-    return {
-      ready: st.ready,
-      playing: st.playing,
-      sceneId: st.sceneId,
-      sourceName: st.sourceName,
-      position: [st.listener[0], st.listener[1]],
-      weights: { ...st.weights },
-    };
-  }
-
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
-    stopCurrent();
-    st.playing = false;
-    for (const g of wetGains) {
-      try {
-        g.disconnect();
-      } catch (err) {
-        /* 已断开 */
-      }
-    }
-    wetGains = [];
-    for (const node of [sourceBus, dryGain, masterGain, compressor]) {
-      if (!node) continue;
-      try {
-        node.disconnect();
-      } catch (err) {
-        /* 已断开 */
-      }
-    }
-    if (ctx && ctx.state !== 'closed') {
-      try {
-        const p = ctx.close();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-      } catch (err) {
-        /* 忽略关闭异常 */
-      }
-    }
-    ctx = null;
-    if (tempCtx) {
-      try {
-        tempCtx.close?.();
-      } catch (err) {
-        /* 忽略 */
-      }
-      tempCtx = null;
-    }
-    st.ready = false;
-  }
-
-  const api = {
-    ready: false,
-    // 用 getter：zones 在加载完成后才填好，直接取值会永远拿到空数组
-    get zones() {
-      return zones;
-    },
-    /** 实时 AudioContext（环境声层需要共享它，避免开第二个硬上下文） */
-    getCtx() { return ctx; },
-    /** master 增益节点（环境声层挂到同一总线上，音量滑块一起管） */
-    getMasterGain() { return masterGain; },
-    /** 音乐源总线（环绕音源从这里取信号，挂到飞行 PannerNode 上） */
-    getSourceBus() { return sourceBus; },
-    setListener,
-    setMaster,
-    setWet,
-    /** 切场景：载入新场景的 IR 并重建卷积链，返回新的分区表 */
-    loadScene,
-    playDemo,
-    pauseDemo,
-    loadUserFile,
-    play,
-    pause,
-    getState,
-    dispose,
-  };
-
-  /* ------------------------------------------------------------ 加载 */
-
-  // 把某个场景的 IR 与分区表装进来。可以在运行中反复调用（切场景）。
-  // 会重建卷积器节点：旧节点必须先断开，否则会一直挂着吃 CPU。
-  async function loadScene(nextSceneId, layoutOverride) {
-    const target = nextSceneId || sceneId;
-    emit('loading', '正在读取分区配置…', { progress: 0 });
-    if (!zonesJson) zonesJson = await fetchJson(ZONES_URL);
-    const scene = zonesJson[target];
-    if (!scene) throw new Error(`zones.json 里没有场景「${target}」`);
-    const defs = Array.isArray(scene.zones) ? scene.zones : [];
-    if (!defs.length) throw new Error(`场景「${target}」没有分区`);
-    const layout = Array.isArray(layoutOverride) ? layoutOverride : zoneLayout;
-
-    const pack = await getPackEntries();
-    const total = defs.length;
-    const nextBuffers = {};
-    const nextGain = {};
-    for (let i = 0; i < total; i++) {
-      const def = defs[i];
-      emit('loading', `正在加载脉冲响应：${def.label || def.name}`, { progress: i / total });
-      const key = `${target}/${def.name}`;
-      const bytes = pack[key];
-      if (!bytes) throw new Error(`音频包里缺少 ${key}`);
-      // decodeAudioData detaches the input; hand it a private copy.
-      const buf = await decodeBuffer(bytes.slice(0));
-      // 切掉 IR 里的直达声，只留房间响应（原因见 stripDirect 注释）
-      stripDirect(buf, def.preDelay ?? 0);
-      nextBuffers[def.name] = buf;
-      nextGain[def.name] = energyOf(buf);
-    }
-
-    // 拆掉旧场景的卷积链
-    teardownWetChain();
-
-    irBuffers = nextBuffers;
-    irGain = nextGain;
-    sceneId = target;
-    st.sceneId = target;
-    zones = resolveLayout(defs, layout, target);
-    if (!zones.length) throw new Error('没有可用分区');
-    // 把 zones.json 里的声学参数（rt60 等）挂到分区对象上：
-    // HUD 的物理量显示要按权重混合 RT60，不能没有数据源。
-    for (const z of zones) {
-      const def = defs.find((d) => d.name === z.id);
-      if (def) z.rt60 = def.rt60;
-    }
-
-    // 每个分区的湿声增益。
-    //
-    // 首选 zones.json 里预计算的 wetGain：那是用 1 秒白噪声当探针、
-    // 频域卷进 IR 实测出来的卷积倍数（4.0-5.1），再取 WET_MIX/增益。
-    // 解析估算 sqrt(Σh²) 在这个量上偏高 32%，靠它归一化会让湿声大 1.3 倍。
-    //
-    // 逐分区而不是统一系数：四个位置的 IR 能量本来就有差异（实测
-    // side_aisle 3.97、nave 5.12，差 29%）。用统一系数的话，走到不同
-    // 位置总响度会跳——那不是「换了个房间」，是「音量被人拧了」。
-    // 分区之间的音色差异由 IR 的频响与包络给出，不该再靠电平表达。
-    const byName = Object.create(null);
-    for (const d of defs) byName[d.name] = d;
-    for (const z of zones) {
-      const def = byName[z.id];
-      if (def && Number.isFinite(def.wetGain)) {
-        z.wetScale = def.wetGain;
-      } else {
-        // 兜底：zones.json 里没有预计算值时，用 sqrt(总能量) 的 1/4 次方近似。
-        // 实测这条估算偏高 32%，但好过没有。
-        const e = irGain[z.id] || 0;
-        z.wetScale = e > 0 ? WET_MIX / Math.sqrt(Math.sqrt(e)) : 0;
-      }
-    }
-    wetComp = 1; // 不再使用全局系数
-
-    if (ctx) buildWetChain(); // 没有实时上下文时等 ensureContext 后再建
-    computeWeights();
-    st.ready = true;
-    api.ready = true;
-    emit('ready', `音频就绪：${zones.length} 个分区（${scene.label || target}）`, { progress: 1 });
-    return zones;
-  }
-
-  // 只拆湿声链路，保留 sourceBus / dryGain / masterGain / compressor
   function teardownWetChain() {
-    for (const g of wetGains) {
-      try { g.disconnect(); } catch (err) { /* 已断开 */ }
+    for (const node of wetNodes) {
+      if (node.disconnect) node.disconnect();
+      if (node.buffer) node.buffer = null;
     }
-    // convolver 节点没有单独保存引用，它们通过 sourceBus 连接，
-    // 断开 gain 后已无输出，交给 GC。
+    wetNodes = [];
     wetGains = [];
     lastTargets = [];
   }
 
   function buildWetChain() {
     wetGains = [];
+    wetNodes = [];
     lastTargets = zones.map(() => -1);
-    for (const z of zones) {
+    for (const zone of zones) {
       const conv = ctx.createConvolver();
-      conv.normalize = false; // 关键：默认 true 会把湿声压掉几十倍
-      conv.buffer = irBuffers[z.id];
-      // hfRatio 音色整形： zones.json 里的高频/低频 RT 比是人耳对「房间
-      // 观感」最敏感的维度（audit §4.2）。浴室釉面砖 hf≈1.0 高频亮，
-      // 卧室织物 hf≈0.7 高频闷——加一个 shelf 滤波把这个差异放大到
-      // 可闻级，不然两个小房间的湿声听感几乎一样。
-      const def = zonesJson?.[sceneId]?.zones?.find((d) => d.name === z.id);
+      conv.normalize = false;
+      conv.buffer = irBuffers[zone.id];
+      // IR 已含逐频衰减；这里只做小幅展示音色差，不替代实际频谱。
+      const def = zonesJson?.[sceneId]?.zones?.find((d) => d.name === zone.id);
       const hf = def?.hfRatio;
-      if (Number.isFinite(hf)) {
-        const shelf = ctx.createBiquadFilter();
-        shelf.type = 'highshelf';
-        shelf.frequency.value = 2000;
-        // hf=1.0 → +6dB，hf=0.6 → -6dB，线性映射并夹到 ±8dB
-        shelf.gain.value = Math.max(-8, Math.min(8, (hf - 0.8) * 30));
-        const g = ctx.createGain();
-        g.gain.value = 0;
-        sourceBus.connect(conv);
-        conv.connect(shelf);
-        shelf.connect(g);
-        g.connect(masterGain);
-        wetGains.push(g);
-      } else {
-        const g = ctx.createGain();
-        g.gain.value = 0;
-        sourceBus.connect(conv);
-        conv.connect(g);
-        g.connect(masterGain);
-        wetGains.push(g);
-      }
+      const shelf = ctx.createBiquadFilter();
+      shelf.type = 'highshelf';
+      shelf.frequency.value = 2000;
+      shelf.gain.value = Number.isFinite(hf) ? clamp((hf - 0.8) * 8, -3, 3) : 0;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      sourceBus.connect(conv);
+      conv.connect(shelf);
+      shelf.connect(gain);
+      gain.connect(roomBus);
+      wetGains.push(gain);
+      wetNodes.push(conv, shelf, gain);
     }
+    applyWeights(true);
   }
 
-  try {
-    await loadScene(sceneId, zoneLayout);
-  } catch (err) {
-    st.ready = false;
-    api.ready = false;
-    emit('error', `音频加载失败：${err.message}`);
+  async function getPackEntries() {
+    if (!packEntries) {
+      emit('loading', '正在读取音频包…', { progress: 0 });
+      packEntries = await loadAudioPack((progress) => emit('loading', '正在读取音频包…', { progress }));
+    }
+    return packEntries;
   }
 
+  async function loadScene(nextSceneId, layoutOverride = zoneLayout) {
+    const serial = ++loadSerial;
+    const target = nextSceneId || sceneId;
+    resumeAfterLoad = st.playing;
+    teardownWetChain();
+    if (st.playing) stopCurrent();
+    emit('loading', '正在读取分区配置…', { progress: 0 });
+    zonesJson ||= await fetchJson(ZONES_URL);
+    const scene = zonesJson[target];
+    if (!scene?.zones?.length) throw new Error(`zones.json 里没有场景「${target}」`);
+    const pack = await getPackEntries();
+    const nextBuffers = {};
+    const nextGain = {};
+    for (const def of scene.zones) {
+      const key = `${target}/${def.name}`;
+      if (!pack[key]) throw new Error(`音频包里缺少 ${key}`);
+      if (serial !== loadSerial || disposed) return [];
+      const buffer = await decodeBuffer(pack[key].slice(0));
+      nextBuffers[def.name] = buffer;
+      nextGain[def.name] = energyOf(buffer);
+    }
+    if (serial !== loadSerial || disposed) return [];
+    teardownWetChain();
+    irBuffers = nextBuffers;
+    irGain = nextGain;
+    sceneId = target;
+    st.sceneId = target;
+    zones = resolveLayout(scene.zones, layoutOverride);
+    if (ctx) buildWetChain();
+    setListener(st.listener[0], st.listener[1]);
+    st.ready = true;
+    api.ready = true;
+    emit('ready', `音频就绪：${zones.length} 个分区（${scene.label || target}）`, { progress: 1 });
+    if (resumeAfterLoad && userBuffer && ctx?.state === 'running') {
+      startBuffer(userBuffer, userOffset);
+      emit('play', `正在播放 ${userName}`);
+    }
+    resumeAfterLoad = false;
+    return zones;
+  }
+
+  function saveOffset() {
+    if (activeNode) userOffset = Math.min(ctx.currentTime - activeClock + activeFrom, activeDuration);
+  }
+
+  function stopCurrent() {
+    saveOffset();
+    if (activeNode) {
+      activeNode.onended = null;
+      try { activeNode.stop(); } catch { /* Already stopped. */ }
+      activeNode.disconnect();
+      activeNode = null;
+    }
+    st.playing = false;
+  }
+
+  function startBuffer(buffer, offset) {
+    stopCurrent();
+    const node = ctx.createBufferSource();
+    node.buffer = buffer;
+    node.connect(sourceBus);
+    activeFrom = clamp(offset, 0, Math.max(0, buffer.duration - 0.01));
+    node.start(0, activeFrom);
+    activeNode = node;
+    activeDuration = buffer.duration;
+    activeClock = ctx.currentTime;
+    node.onended = () => {
+      if (activeNode !== node) return;
+      activeNode = null;
+      st.playing = false;
+      userOffset = 0;
+      emit('ended', '播放结束');
+    };
+    st.playing = true;
+  }
+
+  async function play() {
+    if (!st.ready || disposed || starting) return false;
+    if (st.playing) return true;
+    if (!userBuffer) {
+      emit('error', '请先上传一首音乐，再开始空间混响体验');
+      return false;
+    }
+    starting = true;
+    try {
+      ensureContext();
+      await ctx.resume();
+      pendingAutoplay = false;
+      if (ctx.state !== 'running') throw new Error('音频尚未激活，请再次点击播放');
+      if (userOffset >= userBuffer.duration) userOffset = 0;
+      startBuffer(userBuffer, userOffset);
+      st.sourceName = userName;
+      emit('play', `正在播放 ${userName}`);
+      return true;
+    } finally { starting = false; }
+  }
+
+  function pause() {
+    if (!st.playing) return;
+    resumeAfterLoad = false;
+    stopCurrent();
+    pendingAutoplay = false;
+    emit('pause', '已暂停');
+  }
+
+  async function loadUserFile(file) {
+    if (!file || disposed) throw new Error('没有收到音频文件');
+    const wasPlaying = st.playing;
+    if (wasPlaying) stopCurrent();
+    emit('loading', `正在解码 ${file.name}…`, { kind: 'user', progress: 0 });
+    const buffer = await decodeBuffer(await file.arrayBuffer());
+    userBuffer = buffer;
+    userName = file.name;
+    st.sourceName = file.name;
+    userOffset = 0;
+    emit('ready', `已载入 ${file.name}（${buffer.duration.toFixed(1)} 秒）`, { kind: 'user', progress: 1 });
+    if (wasPlaying) await play();
+  }
+
+  function setRoomMode(on) {
+    roomMode = !!on;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    dryGain.gain.setTargetAtTime(roomMode ? 0 : lvlDry(st.wet), now, 0.04);
+    applyWeights(true);
+  }
+
+  const api = {
+    ready: false,
+    get zones() { return zones; },
+    getCtx() { return ctx; },
+    getMasterGain() { return masterGain; },
+    getSourceBus() { return sourceBus; },
+    getSourceChannels() { return userBuffer?.numberOfChannels || 1; },
+    ensureContext,
+    async setContextActive(value) {
+      externallySuspended = !value;
+      if (!ctx || ctx.state === 'closed') return;
+      if (value) await ctx.resume();
+      else await ctx.suspend();
+    },
+    setListener,
+    setMaster(v) {
+      st.master = clamp01$1(v);
+      if (masterGain) masterGain.gain.setTargetAtTime(st.master, ctx.currentTime, 0.03);
+    },
+    setWet(v) {
+      st.wet = clamp01$1(v);
+      if (dryGain) dryGain.gain.setTargetAtTime(roomMode ? 0 : lvlDry(st.wet), ctx.currentTime, 0.05);
+      applyWeights(true);
+    },
+    setRoomMode,
+    getRoomIRs() { return zones.map((z) => ({ zoneId: z.id, buffer: irBuffers[z.id], wetGain: z.wetScale })); },
+    loadScene,
+    loadUserFile,
+    play,
+    pause,
+    getState() {
+      return { ...st, position: [...st.listener], weights: { ...st.weights }, hasUserTrack: !!userBuffer, roomMode };
+    },
+    dispose() {
+      disposed = true;
+      loadSerial++;
+      stopCurrent();
+      teardownWetChain();
+      for (const node of [sourceBus, dryGain, roomBus, masterGain, compressor]) node?.disconnect();
+      if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {});
+      if (tempCtx && tempCtx.state !== 'closed') tempCtx.close?.().catch?.(() => {});
+      ctx = tempCtx = null;
+      st.ready = api.ready = false;
+    },
+  };
+
+  // 在「进入」按钮的同步手势内建立 AudioContext，后续只做网络/解码。
+  if (activate) ensureContext();
+  try { await loadScene(sceneId, zoneLayout); }
+  catch (error) {
+    st.ready = api.ready = false;
+    emit('error', `音频加载失败：${error.message}`);
+  }
   return api;
 }
 
 /* 音效空间 · 环境声层（空间化 ambience）
- *
- * 给接线代理的三行接口摘要：
- *   const amb = await createAmbience({ getListenerPos, getMasterGain, getCtx, onStatus });
- *   await amb.loadScene(sceneId, ambienceDefs);  amb.setRoomIR(buffer);  amb.setListener(x,y,z);
- *   amb.stopAll() / amb.dispose()  // dispose = stopAll + 断开发送链
- *
- * 信号链路（每个环境源一条）：
- *   BufferSource(loop) → sourceGain(=def.gain) → PannerNode(HRTF)
- *     ┬→ sendGain(=1) → masterGain            （干声：距离衰减由 panner 自己做）
- *     └→ roomSend(=0.18×def.gain) → convolver → masterGain
- *                                          ↑ IR 由外部 setRoomIR(zoneId, buffer) 注入
- *
- * 说明：
- * - panner 用 'inverse' + rolloff 1.2：比默认 'linear' 衰减更快，走远一点
- *   声源就明显淡出，符合「点状环境声」的直觉；maxDistance 只在 inverse 下
- *   不截断增益，仅作为 rolloff 曲线的尺度参数（refDistance=1 时曲线在
- *   d=maxDistance 处约 -21dB，够安静了）。
- * - roomSend 不经过 panner：混响不应随声源方位转动（房间对每个方向一视
- *   同仁），只随声源响度走，所以从 panner 之后的信号取、电平按 def.gain 缩放。
- * - 一切故障只走 onStatus，绝不向上抛：环境声是装饰层，挂了不能拖垮音乐。
+ * BufferSource → sourceGain → PannerNode(HRTF) ├→ master
+ *                                               └→ 分区 roomSend → ConvolverNode → master
+ * 所有环境声共用音乐的 AudioContext、主音量与后台播放许可。
  */
 
-/* 素材从 pack.dat 的 amb/<名字> 条目取，不直接 fetch wav——
- * .wav 请求会被浏览器的下载管理器（IDM/迅雷）拦成下载任务，
- * .dat 不会（engine.js 同款经验）。包格式与 scripts/pack_audio.py 一致。 */
-const PACK_URL = 'audio/pack.dat';
-const ROOM_SEND_LEVEL = 0.18; // roomSend 相对 def.gain 的比例（见顶部链路图）
+const ROOM_SEND_LEVEL = 0.18;
+const loadedBuffers = new Map();
 
-/* 解析 pack.dat：magic 8 字节 + 条目数 + 目录表 + 连续数据区。
- * 与 engine.js 的 parsePack 同一份格式，各自独立实现以免互相依赖。 */
-function parsePack(buffer) {
-  const bytes = new Uint8Array(buffer);
-  const magic = new TextDecoder().decode(bytes.subarray(0, 8));
-  if (magic !== 'RIRPKG01') throw new Error(`音频包格式不匹配（${magic}）`);
-  const view = new DataView(buffer);
-  const count = view.getUint32(8, true);
-  let cursor = 12;
-  const out = {};
-  for (let i = 0; i < count; i++) {
-    const nameLen = view.getUint16(cursor, true); cursor += 2;
-    const name = new TextDecoder().decode(bytes.subarray(cursor, cursor + nameLen)); cursor += nameLen;
-    const offset = view.getUint32(cursor, true); cursor += 4;
-    const size = view.getUint32(cursor, true); cursor += 4;
-    out[name] = buffer.slice(12 + offset, 12 + offset + size);
-  }
-  return out;
+function setPosition(node, position, time = 0) {
+  const [x, y, z] = position;
+  if (node.positionX) {
+    node.positionX.setTargetAtTime(x, time, 0.04);
+    node.positionY.setTargetAtTime(y, time, 0.04);
+    node.positionZ.setTargetAtTime(z, time, 0.04);
+  } else node.setPosition(x, y, z);
 }
 
-let packCache = null;
-async function loadPackEntry(name) {
-  if (!packCache) {
-    const res = await fetch(PACK_URL);
-    if (!res.ok) throw new Error(`${PACK_URL} 返回 ${res.status}`);
-    packCache = parsePack(await res.arrayBuffer());
-  }
-  const bytes = packCache['amb/' + name];
-  if (!bytes) throw new Error(`音频包里没有 amb/${name}`);
-  return bytes;
-}
-
-function createAmbience({ getListenerPos = null, getMasterGain = null, getCtx = null, onStatus = () => {} } = {}) {
-  const emit = (type, message) => {
-    try {
-      onStatus({ type, message });
-    } catch (err) {
-      console.warn('[ambience] onStatus 回调异常', err);
-    }
-  };
-
-  /** 当前场景的全部活动源：{ def, source, sourceGain, panner, sendGain, roomSend, convolver } */
+function createAmbience({ getMasterGain, getCtx, onStatus = () => {} } = {}) {
   let sources = [];
-  /** 专用房间卷积器（整个模块共享一个，IR 由 setRoomIR 注入） */
-  let roomConvolver = null;
+  let convolvers = [];
+  let roomSends = [];
+  let currentScene = '';
+  let playing = false;
+  let pending = false;
+  let loadSerial = 0;
   let disposed = false;
 
-  function getAudioCtx() {
-    if (typeof getCtx === 'function') {
-      const c = getCtx();
-      if (c) return c;
-    }
-    throw new Error('环境声尚未拿到 AudioContext（getCtx 未就绪）');
+  async function decode(name) {
+    const ctx = getCtx?.();
+    const key = `amb/${name}`;
+    const hit = loadedBuffers.get(key);
+    if (hit?.ctx === ctx) return hit.buffer;
+    const pack = await loadAudioPack();
+    if (!pack[key]) throw new Error(`音频包缺少 ${key}`);
+    const buffer = await ctx.decodeAudioData(pack[key].slice(0));
+    loadedBuffers.set(key, { ctx, buffer });
+    return buffer;
   }
 
-  function getMaster() {
-    const g = typeof getMasterGain === 'function' ? getMasterGain() : null;
-    if (!g) throw new Error('环境声尚未拿到 masterGain');
-    return g;
-  }
-
-  /* ------------------------------------------------------------ 加载 */
-
-  async function fetchAndDecode(name) {
-    const ctx = getAudioCtx();
-    const bytes = await loadPackEntry(name);
-    return ctx.decodeAudioData(bytes.slice(0)); // decodeAudioData 会 detach 输入，传私有副本
-  }
-
-  /* ------------------------------------------------------------ 场景装配 */
-
-  async function loadScene(sceneId, ambienceDefs) {
+  async function loadScene(sceneId, ambienceDefs, roomIRs = []) {
+    const serial = ++loadSerial;
+    pending = true;
     stopAll();
-    sources = [];
-    const defs = Array.isArray(ambienceDefs) ? ambienceDefs : [];
-    if (!defs.length) return;
+    currentScene = sceneId;
+    const defs = (Array.isArray(ambienceDefs) ? ambienceDefs : []).filter(
+      (def) => typeof def?.audio === 'string' && /^[A-Za-z0-9_-]+\.wav$/.test(def.audio),
+    );
+    const ctx = getCtx?.();
+    const master = getMasterGain?.();
+    if (!defs.length || !ctx || !master || disposed) { pending = false; return 0; }
 
-    let ctx;
-    let master;
-    try {
-      ctx = getAudioCtx();
-      master = getMaster();
-    } catch {
-      // ctx 未就绪（音频引擎还在加载）属于正常时序，静默跳过；
-      // 下次 loadScene 会重建。不打扰用户。
-      return;
-    }
-
-    // 房间卷积器：整场景共用，IR 没注入前 roomSend 静音（convolver.buffer=null
-    // 时输出静音，但保险起见把 roomSend 增益也设 0，见下方 per-source）
-    if (!roomConvolver) {
-      roomConvolver = ctx.createConvolver();
-      roomConvolver.normalize = false; // 同 engine：normalize=true 会把湿声压掉几十倍
-      roomConvolver.connect(master);
+    for (const ir of roomIRs) {
+      if (!ir?.buffer || !Number.isFinite(ir.wetGain)) continue;
+      const convolver = ctx.createConvolver();
+      convolver.normalize = false;
+      convolver.buffer = ir.buffer;
+      const send = ctx.createGain();
+      send.gain.value = 0;
+      convolver.connect(send);
+      send.connect(master);
+      convolvers.push({ convolver, zoneId: ir.zoneId });
+      roomSends.push({ send, zoneId: ir.zoneId, wetGain: ir.wetGain });
     }
 
     for (const def of defs) {
-      if (!def || typeof def.audio !== 'string') continue;
-      // TODO: 'synth:xxx' 程序合成环境源由后续版本实现，本版本直接跳过
-      if (def.audio.startsWith('synth:')) continue;
-      // 只认裸文件名（无扩展名），防路径穿越
-      if (!/^[A-Za-z0-9_-]+$/.test(def.audio)) continue;
       try {
-        const buffer = await fetchAndDecode(def.audio);
-        buildSource(ctx, master, def, buffer);
-      } catch (err) {
-        // 单个源失败只跳过它自己：环境声缺一个铃铛不该拖垮整层
-        emit('error', `环境声「${def.id || def.audio}」加载失败，已跳过（${err.message}）`);
+        const buffer = await decode(def.audio);
+        if (serial !== loadSerial || disposed || ctx.state === 'closed') { pending = false; return 0; }
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = def.loop !== false;
+        const sourceGain = ctx.createGain();
+        sourceGain.gain.value = playing ? Math.max(0, Number.isFinite(def.gain) ? def.gain : 1) : 0;
+        const panner = ctx.createPanner();
+        panner.panningModel = 'HRTF';
+        panner.distanceModel = 'inverse';
+        panner.refDistance = 1;
+        panner.maxDistance = Number.isFinite(def.maxDistance) ? def.maxDistance : 20;
+        panner.rolloffFactor = 1.2;
+        setPosition(panner, def.position || [0, 0, 0]);
+        source.connect(sourceGain);
+        sourceGain.connect(panner);
+        panner.connect(master);
+        for (const { convolver } of convolvers) panner.connect(convolver);
+        source.start();
+        // AudioContext 的挂起/恢复由主程序统一控制。
+        sources.push({ def, source, sourceGain, panner });
+      } catch (error) {
+        console.warn(`[ambience] ${def.id} 加载失败`, error.message);
       }
     }
-    emit('ready', `环境声就绪：${sources.length}/${defs.length} 个源（场景 ${sceneId}）`);
-
-    /* 建立单源链路：BufferSource → sourceGain → panner → master
-     *                                  └→ roomSend → 共享 convolver */
-    function buildSource(ctx, master, def, buffer) {
-      const pos = Array.isArray(def.position) ? def.position : [0, 0, 0];
-      const gain = Number.isFinite(def.gain) ? Math.max(0, def.gain) : 1;
-
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.loop = def.loop !== false; // 环境声默认循环
-
-      const sourceGain = ctx.createGain();
-      sourceGain.gain.value = gain;
-
-      const panner = ctx.createPanner();
-      panner.panningModel = 'HRTF';
-      panner.distanceModel = 'inverse';
-      panner.refDistance = 1;
-      panner.maxDistance = Number.isFinite(def.maxDistance) ? def.maxDistance : 20;
-      panner.rolloffFactor = 1.2;
-      setPannerPosition(panner, pos);
-
-      const sendGain = ctx.createGain();
-      sendGain.gain.value = 1;
-
-      // 房间湿声电平按 def.gain 等比缩：小声的源不该有大房间回响
-      const roomSend = ctx.createGain();
-      roomSend.gain.value = roomConvolver.buffer ? ROOM_SEND_LEVEL * gain : 0;
-
-      source.connect(sourceGain);
-      sourceGain.connect(panner);
-      panner.connect(sendGain);
-      sendGain.connect(master);
-      sourceGain.connect(roomSend); // 取 panner 前的信号：混响不随方位转（见顶部）
-      roomSend.connect(roomConvolver);
-
-      source.start();
-      sources.push({ def, source, sourceGain, panner, sendGain, roomSend });
+    if (sources.length !== defs.length) {
+      onStatus({ type: 'error', message: `${sources.length}/${defs.length} 个环境声已载入，请查看加载日志` });
     }
+    pending = false;
+    return sources.length;
   }
-
-  /* 兼容写法：新浏览器用 AudioParam，旧 Safari 只有 setPosition */
-  function setPannerPosition(panner, pos) {
-    const [x, y, z] = pos;
-    if (panner.positionX) {
-      panner.positionX.value = x || 0;
-      panner.positionY.value = y || 0;
-      panner.positionZ.value = z || 0;
-    } else {
-      panner.setPosition(x || 0, y || 0, z || 0);
-    }
-  }
-
-  /* ------------------------------------------------------------ 对外控制 */
 
   function setListener(x, y, z) {
-    // 帧循环每帧都调：ctx 未就绪（音频还在加载）时静默跳过，
-    // 不能把「还没就绪」当错误刷屏
-    if (typeof getCtx !== 'function' || !getCtx()) return;
-    try {
-      const ctx = getAudioCtx();
-      const l = ctx.listener;
-      if (l.positionX) {
-        l.positionX.value = x || 0;
-        l.positionY.value = y || 0;
-        l.positionZ.value = z || 0;
-      } else {
-        l.setPosition(x || 0, y || 0, z || 0);
-      }
-      // 前向/上向向量保持默认（-Z 朝前，+Y 朝上）：场景用 yaw 转相机，
-      // 这里的朝向由接线方另行调用 setOrientation 扩展，本层不替它决定
-    } catch (err) {
-      emit('error', `环境声 setListener 失败：${err.message}`);
+    const ctx = getCtx?.();
+    if (!ctx || ctx.state === 'closed') return;
+    setPosition(ctx.listener, [x, y, z], ctx.currentTime);
+  }
+
+  function update(weights) {
+    for (const { send, zoneId, wetGain } of roomSends) {
+      send.gain.setTargetAtTime(ROOM_SEND_LEVEL * (weights?.[zoneId] || 0) * wetGain, getCtx().currentTime, 0.08);
     }
   }
 
-  function setRoomIR(buffer) {
-    try {
-      if (!roomConvolver) return; // 场景还没装配，等 loadScene 建好再用
-      roomConvolver.buffer = buffer || null;
-      // IR 到位后把已存在的 roomSend 从静音推到工作电平；buffer 置空则静音
-      for (const s of sources) {
-        s.roomSend.gain.value = buffer ? ROOM_SEND_LEVEL * s.sourceGain.gain.value : 0;
-      }
-    } catch (err) {
-      emit('error', `环境声 setRoomIR 失败：${err.message}`);
-    }
-  }
-
-  /* 停全部源并清空登记。主动 disconnect 能立刻释放 panner 的 HRTF 池
-   * （每个 panner 首次渲染要分配卷积核，不小）。 */
   function stopAll() {
     for (const s of sources) {
-      try { s.source.onended = null; s.source.stop(); } catch (err) { /* 已经停了 */ }
-      for (const node of [s.source, s.sourceGain, s.panner, s.sendGain, s.roomSend]) {
-        try { node.disconnect(); } catch (err) { /* 已断开 */ }
+      try { s.source.onended = null; s.source.stop(); } catch { /* Already stopped. */ }
+      for (const node of [s.source, s.sourceGain, s.panner]) {
+        try { node.disconnect(); } catch { /* Already disconnected. */ }
       }
     }
     sources = [];
-  }
-
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
-    stopAll();
-    if (roomConvolver) {
-      try {
-        roomConvolver.disconnect();
-      } catch (err) {
-        /* 已断开 */
-      }
-      roomConvolver = null;
+    for (const { convolver } of convolvers) {
+      convolver.disconnect();
+      convolver.buffer = null;
     }
-  }
-
-  /* getListenerPos 是接线方给的位置查询（每帧），这里不主动轮询：
-   * 接线方每帧拿到位置后调 setListener 转发即可。此处仅在工厂里校验它可调，
-   * 避免接线方传了个非函数还以为环境声在工作。 */
-  if (getListenerPos && typeof getListenerPos !== 'function') {
-    emit('error', '环境声配置错误：getListenerPos 不是函数，位置追踪将不生效');
+    for (const { send } of roomSends) send.disconnect();
+    convolvers = [];
+    roomSends = [];
   }
 
   return {
     loadScene,
     setListener,
-    setRoomIR,
+    update,
+    async setPlaying(value) {
+      playing = !!value;
+      for (const source of sources) {
+        source.sourceGain.gain.setTargetAtTime(playing ? Math.max(0, source.def.gain ?? 1) : 0, getCtx().currentTime, 0.04);
+      }
+    },
     stopAll,
-    dispose,
-    getCtx: getAudioCtx,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      loadSerial++;
+      stopAll();
+      loadedBuffers.clear();
+    },
+    inspect() {
+      return {
+        scene: currentScene,
+        activeSources: sources.map((s) => s.def.id),
+        sourceGains: sources.map((s) => ({ id: s.def.id, gain: s.sourceGain.gain.value })),
+        wetZones: convolvers.map((c) => c.zoneId),
+        playing,
+      pending,
+        contextState: getCtx?.()?.state || 'unavailable',
+      };
+    },
   };
 }
 
@@ -48511,7 +47946,7 @@ function createHUD(root, callbacks = {}) {
   pathRow.append(pathCircle, pathLiss);
 
   const dualRow = el('div', 'hud-orbit-row');
-  dualRow.append(el('span', 'hud-orbit-name', '双源对转'));
+  dualRow.append(el('span', 'hud-orbit-name', '双声道对转'));
   const dualToggle = el('button', 'hud-btn hud-orbit-dual', '关');
   dualToggle.type = 'button';
   dualRow.append(dualToggle);
@@ -48610,13 +48045,14 @@ function createHUD(root, callbacks = {}) {
 
   // ---------- 准星 ----------
   const crosshair = el('div', 'hud-crosshair');
-  crosshair.setAttribute('aria-hidden', 'true');
+  // 固定第三人称视角，不显示第一人称准星。
+  crosshair.hidden = true;
   crosshair.append(el('span', 'hud-crosshair-ring'), el('span', 'hud-crosshair-dot'));
 
   // ---------- 交互提示 ----------
   const hint = el('div', 'hud-hint');
   hint.setAttribute('role', 'note');
-  hint.textContent = 'WASD 移动 · 按住鼠标拖动观察 · Shift 快走';
+  hint.textContent = 'WASD 移动 · Shift 快走 · 固定跟随视角';
 
   // ---------- 左下：位置 + 权重 ----------
   const zonePanel = el('div', 'hud-panel hud-panel--zone');
@@ -48786,7 +48222,7 @@ function createHUD(root, callbacks = {}) {
   on(window, 'pointercancel', releaseAll);
   on(window, 'blur', releaseAll);
 
-  const mobileLook = el('div', 'hud-mobile-look', '在画面空白处拖动可转动视角');
+  const mobileLook = el('div', 'hud-mobile-look', '摇杆或方向键移动 · 镜头固定跟随');
   mobile.append(mobileNote, dpad, mobileLook);
 
   // 「建议使用桌面浏览器」提示条：只给进来最初 8 秒看，之后淡出。
@@ -48844,14 +48280,14 @@ function createHUD(root, callbacks = {}) {
   const introLead = el(
     'p',
     'hud-intro-lead',
-    '在一座空教堂里，听声音如何跟着你的脚步改变形状。'
+    '在六个空间里移动，听同一首歌的混响、清晰度与方向如何改变。'
   );
   const introKeys = el('ul', 'hud-intro-keys');
   [
     ['WASD', '移动'],
-    ['按住鼠标拖动', '观察四周'],
+    ['固定跟随镜头', '观察四周'],
     ['Shift', '快走'],
-    ['Esc', '释放鼠标'],
+    ['Esc', '暂停 / 操作面板'],
   ].forEach((pair) => {
     const li = el('li', 'hud-intro-key');
     li.append(el('span', 'hud-kbd', pair[0]), el('span', 'hud-key-text', pair[1]));
@@ -48887,14 +48323,14 @@ function createHUD(root, callbacks = {}) {
   const helpKeys = el('dl', 'hud-dialog-keys');
   [
     ['WASD', '移动'],
-    ['拖动 / 锁定', '转视角'],
+    ['固定跟随镜头', '第三人称观察'],
     ['Shift', '快走'],
     ['空格', '播放 / 暂停'],
     ['Tab', '换空间'],
     ['G', '导览模式'],
     ['H', '纯听觉模式'],
     ['C', '快速对比'],
-    ['Esc', '暂停 / 释放鼠标'],
+    ['Esc', '暂停 / 操作面板'],
   ].forEach((pair) => {
     helpKeys.append(
       el('dt', 'hud-kbd', pair[0]),
@@ -49084,7 +48520,7 @@ function createHUD(root, callbacks = {}) {
 
   on(audioOnlyBtn, 'click', (e) => {
     e.currentTarget.blur();
-    setAudioOnlyUI(!audioOnly);
+    if (typeof cb.onAudioOnly === 'function') cb.onAudioOnly();
   });
 
   // Tab 键呼出/关闭场景列表（原为循环切换），省得切出鼠标去点
@@ -49315,6 +48751,14 @@ function createHUD(root, callbacks = {}) {
     },
     setAudioOnly(onState) {
       setAudioOnlyUI(onState);
+    },
+    setOrbitEnabled(on) {
+      setOrbitUI(on);
+    },
+    setOrbitAvailable(available, message = '') {
+      orbitToggle.disabled = !available;
+      orbitToggle.title = available ? '8D 环绕 (O)' : message;
+      orbitPanel.title = message;
     },
 
     /** 导览提示：zone 面板上方浮出，空串隐藏 */
@@ -49593,7 +49037,8 @@ const hud = createHUD(document.querySelector('#hud'), {
   onVolume: v => audio?.setMaster(v),
   onWet: v => audio?.setWet(v),
   onTogglePlay: togglePlay,
-  onSwitchScene: () => switchScene((sceneIndex + 1) % SCENES.length),
+  onAudioOnly: toggleAudioOnly,
+  onResumeAudio: () => { audio?.ensureContext?.(); },
   onPickScene: (i) => switchScene(i),
   onFile: async file => {
     if (!audio) return;
@@ -49601,13 +49046,11 @@ const hud = createHUD(document.querySelector('#hud'), {
       hud.setStatus(`正在载入 ${file.name}`);
       const buf = await file.arrayBuffer();
       await audio.loadUserFile(file);
-      // 上传完直接开播：之前只载入不播放，用户点播放没反应（st.playing
-      // 状态在 loadUserFile 内部没起来，togglePlay 以为在播走了 pause 分支）
-      await audio.play();
-      hud.setPlaying(true);
-      hud.setStatus(`${file.name} · 播放中 · 已记住`, 'ok');
-      // 本地记住：存访客自己的 IndexedDB，服务器零占用
-      saveTrack(file.name, buf);
+      orbit?.setSourceChannels?.(audio.getSourceChannels?.() || 1);
+      const playing = await audio.play();
+      setPlaybackUI(playing);
+      const remembered = await saveTrack(file.name, buf);
+      hud.setStatus(playing ? `${file.name} · 播放中 · ${remembered ? '已记住' : '本次有效'}` : `${file.name} · 已载入`, 'ok');
     } catch (e) { hud.showError(`音乐载入失败：${e.message}`); }
   },
   onMove: (direction, active) => controller?.setMoveOverride(direction, active),
@@ -49699,34 +49142,14 @@ async function start() {
   // 同步调用栈，一旦跨过 await，授权就失效了。
   if (!authored) mountScene(SCENES[sceneIndex]);
 
-  // 立刻请求指针锁定。
-  //
-  // 这条顺序是硬要求，也是「Edge 里必须按住左键才能转视角」的根因：
-  // 原来这里是先 await hud.fadeOut(220) 再 lock()，await 之后用户手势
-  // 已经过期，浏览器的 requestPointerLock 直接拒绝（Edge 严格、
-  // Chrome 宽限期更松，所以只有 Edge 出问题）。
-  // 现在改成同步调用，黑场动画放到后面。
+  // 固定第三人称视角，不再申请指针锁定。
   controller.setEnabled(true);
-  controller.lock();
-
-  // 锁定已发出，现在可以做异步的事（遮屏、音频）
   await hud.fadeOut(220, '');
   hud.fadeIn(420);
 
-  // 给浏览器 350ms 判定时间：如果指针锁定没成功，说明这个环境
-  // （通常是 iframe 里没 allow="pointer-lock"）拿不到锁，
-  // 直接切到免按住转向，别让玩家摸不着头脑地按住拖。
-  setTimeout(() => {
-    if (!document.pointerLockElement && !controller?.isFreeLook?.()) {
-      pointerMode = 'freelook';
-      controller?.setFreeLook(true);
-      hud.setStatus('已开启免按住转向 · 直接移动鼠标即可转视角');
-    }
-  }, 350);
-
   try {
     if (!audio) {
-      audio = await createAudioEngine({ sceneId: SCENES[sceneIndex].id, onStatus: handleAudioStatus });
+      audio = await createAudioEngine({ sceneId: SCENES[sceneIndex].id, onStatus: handleAudioStatus, zoneLayout: authored.zones, activate: true });
       audio.setListener(controller.position.x, controller.position.z);
     }
     // 环境声层：跟音频引擎共用上下文与 master，失败不影响音乐
@@ -49745,8 +49168,13 @@ async function start() {
         onStatus: handleAudioStatus,
       });
       orbit.attach(audio.getSourceBus?.() ?? null);
+      for (const ir of audio.getRoomIRs()) orbit.setRoomIR(ir.buffer, 0.35 * ir.wetGain, ir.zoneId);
       hud.bindOrbit({
-        onToggle: (on) => orbit?.setEnabled(on),
+        onToggle: (on) => {
+          audio?.setRoomMode(on);
+          orbit?.setEnabled(on);
+          updateOrbitRoom();
+        },
         onSpeed: (v) => orbit?.setParams({ newSpeed: v }),
         onPath: (m) => orbit?.setParams({ newPathMode: m }),
         onDual: (b) => orbit?.setParams({ newDual: b }),
@@ -49759,18 +49187,27 @@ async function start() {
       });
       // 后台播放许可
       hud.bindBgPlay({
-        onToggle: (on) => { bgPlayEnabled = on; },
+        onToggle: (on) => {
+          bgPlayEnabled = on;
+          const active = !!audio?.getState().playing;
+          ambience?.setPlaying(on && active && document.hidden);
+          audio?.setContextActive(active);
+        },
       });
     }
-    await ambience.loadScene(SCENES[sceneIndex].id, SCENE_AMBIENCE[SCENES[sceneIndex].id] || []);
+    await ambience.loadScene(SCENES[sceneIndex].id, SCENE_AMBIENCE[SCENES[sceneIndex].id] || [], audio.getRoomIRs());
+    await ambience.setPlaying(bgPlayEnabled && !!audio.getState().playing);
+    audio.setContextActive(!!audio.getState().playing);
+    updateOrbitRoom();
     // 音乐策略（主人拍板）：不再内置默认音频。
     // 有上传记录（本地 IndexedDB）就恢复，没有就静默等上传。
     const saved = await loadTrack();
     if (saved?.data) {
       try {
         await audio.loadUserFile(new File([saved.data], saved.name || 'music'));
-        hud.setStatus(`已恢复 ${saved.name} · 建议戴耳机`, 'ok');
-        hud.setPlaying(true);
+        orbit?.setSourceChannels?.(audio.getSourceChannels?.() || 1);
+        hud.setStatus(`已恢复 ${saved.name} · 点击播放开始`, 'ok');
+        hud.setPlaying(false);
       } catch {
         hud.setStatus('本空间无背景音乐 · 上传你自己的歌更有感觉', 'ok');
         hud.setPlaying(false);
@@ -49787,6 +49224,8 @@ async function start() {
 
 function handleAudioStatus(s) {
   if (!s || !s.type) return;
+  if (s.type === 'ended' || s.type === 'pause') setPlaybackUI(false);
+  if (s.type === 'play') setPlaybackUI(true);
   if (s.type === 'error') {
     hud.showError(s.message);
     hud.hideLoading();   // 出错也要关遮罩，不能把人关在加载页里
@@ -49825,10 +49264,7 @@ async function switchScene(nextIndex) {
     teardownScene();
     mountScene(next);
     // 新场景进来时清掉 UI 模式：否则还是冻结状态，玩家会以为卡死
-    if (uiMode) {
-      uiMode = false;
-      document.body.classList.remove('is-ui-mode');
-    }
+    if (uiMode) setUiMode(false);
     sceneIndex = nextIndex;
     controller.setEnabled(true);
     controller.resume();
@@ -49836,9 +49272,14 @@ async function switchScene(nextIndex) {
     if (audio) {
       hud.setStatus(`正在切换到${next.label}`);
       try {
-        await audio.loadScene(next.id);
+        await audio.loadScene(next.id, authored.zones);
         audio.setListener(controller.position.x, controller.position.z);
-        if (wasPlaying) await audio.play();
+        for (const ir of audio.getRoomIRs()) orbit?.setRoomIR(ir.buffer, 0.35 * ir.wetGain, ir.zoneId);
+        updateOrbitRoom();
+        if (wasPlaying) {
+          await audio.play();
+          setPlaybackUI(true);
+        }
       } catch (e) {
         hud.showError(`音频切换失败：${e.message}`);
       }
@@ -49846,7 +49287,7 @@ async function switchScene(nextIndex) {
     // 环境声跟着场景换。任何失败只提示，不打断切换
     if (ambience) {
       try {
-        await ambience.loadScene(next.id, SCENE_AMBIENCE[next.id] || []);
+        await ambience.loadScene(next.id, SCENE_AMBIENCE[next.id] || [], audio.getRoomIRs());
       } catch (e) {
         console.warn('[ambience] 切换失败', e);
       }
@@ -49865,26 +49306,49 @@ async function switchScene(nextIndex) {
 async function togglePlay() {
   if (!audio) return;
   try {
-    if (audio.getState().playing) { audio.pause(); hud.setPlaying(false); }
-    else { await audio.play(); hud.setPlaying(true); }
+    if (audio.getState().playing) { audio.pause(); setPlaybackUI(false); }
+    else {
+      const playing = await audio.play();
+      setPlaybackUI(playing);
+    }
   } catch (e) { hud.showError(e.message); }
+}
+
+function setPlaybackUI(value) {
+  const active = !!value;
+  hud.setPlaying(active);
+    ambience?.setPlaying(active && bgPlayEnabled && (document.hidden || document.visibilityState === 'hidden'));
+  audio?.setContextActive(active);
+}
+
+function updateOrbitRoom() {
+  if (!audio || !orbit) return;
+  orbit.setRoomWeights(audio.getState().weights);
+  if (!audio.getState().hasUserTrack) {
+    hud.setOrbitAvailable(false, '请先上传音乐');
+    return;
+  }
+  const stereo = (audio.getSourceChannels?.() || 1) >= 2;
+  hud.setOrbitAvailable(true, stereo ? '双声道对转：左右声道分别绕行' : '单声道音乐：使用单个环绕声源');
 }
 
 /* 切后台默认暂停：主人拍板——切走就停，想后台听要手动开许可。
  * visibilitychange 覆盖切标签页/锁屏，blur 覆盖切窗口。 */
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden && !bgPlayEnabled && audio?.getState().playing) {
+function handleBackgroundChange() {
+  if (!audio) return;
+  if (bgPlayEnabled && (document.hidden || document.visibilityState === 'hidden')) {
+    audio.setContextActive(true);
+    ambience?.setPlaying(true);
+  } else if (document.hidden) {
     audio.pause();
-    hud.setPlaying(false);
-    hud.setStatus('已暂停（切回了前台）· 想后台听请开「后台播放」');
+    setPlaybackUI(false);
+    hud.setStatus('已暂停 · 想后台听请开「后台播放」');
   }
-});
-window.addEventListener('blur', () => {
-  if (!bgPlayEnabled && audio?.getState().playing) {
-    audio.pause();
-    hud.setPlaying(false);
-  }
-});
+}
+document.addEventListener('visibilitychange', handleBackgroundChange);
+window.addEventListener('blur', handleBackgroundChange);
+window.addEventListener('focus', handleBackgroundChange);
+window.addEventListener('pageshow', handleBackgroundChange);
 
 /* ------------------------------------------------------------ 导览模式 */
 /* 沿 TOUR_PATHS 逐站自动行走。任何 WASD 输入即取消（键盘监听里调 cancelTour）。 */
@@ -50008,140 +49472,35 @@ function updateZone() {
   }
 }
 
-// 重新锁定指针。
-// 原来只在 canvas 上监听 click，但 ESC 退出后鼠标可见，玩家往往点在 HUD 面板上，
-// 而面板 pointer-events 是 auto，事件被面板吃掉、传不到 canvas，锁定就永远不回来。
-// 改到 document 捕获阶段：先让 HUD 处理自己的按钮，剩下的任何点击都去锁指针。
-let lastLockAttempt = 0;
-function tryRelock() {
-  if (!started || switching) return;
-  if (document.pointerLockElement === canvas) return;
-  if (curtainOpaque()) return; // 遮屏期间不抢指针
-  const now = performance.now();
-  if (now - lastLockAttempt < 400) return; // 防连点
-  lastLockAttempt = now;
-  controller?.lock();
+/* Esc 暂停移动并释放 HUD；固定镜头不需要指针锁定。 */
+function setUiMode(value) {
+  uiMode = value;
+  controller?.setEnabled(!value);
+  document.body.classList.toggle('is-ui-mode', value);
+  hud.setStatus(value ? '已暂停移动 · 再按 Esc 或点画面继续' : '');
 }
-
-function curtainOpaque() {
-  const c = document.querySelector('.hud-curtain');
-  return !!c && c.classList.contains('is-on');
-}
-
-// 捕获阶段挂在 document 上：真实按钮（播放/上传/换空间）会先走自己的 handler，
-// 我们只在事件没有被标记为「已处理」时才抢锁。
-document.addEventListener('click', (e) => {
-  if (e.target?.closest?.('.hud-btn, .hud-range, .hud-track, .hud-panel--bar, input, button')) return;
-  tryRelock();
-}, true);
-
-// 也允许直接点画面中间补锁，覆盖触控板/合成点击
-document.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return;
-  if (e.target?.closest?.('.hud-btn, .hud-range, .hud-track, .hud-panel--bar, input, button')) return;
-  tryRelock();
-}, true);
-
-// 鼠标模式：
-//   'locked'   指针已锁定，移动鼠标即转视角（标准第一人称）
-//   'drag'     指针锁定不可用，退化成按住左键拖拽
-// 把模式显式告诉用户，避免「为什么我得按住才能转」这种困惑。
-let pointerMode = 'drag';
-let lockFailCount = 0;
-
-document.addEventListener('pointerlockchange', () => {
-  const locked = document.pointerLockElement === canvas;
-  pointerMode = locked ? 'locked' : 'drag';
-  if (locked) {
-    lockFailCount = 0;
-    hud.setStatus('');
-  } else if (started) {
-    hud.setStatus('鼠标已释放 · 点击画面继续');
-  }
-});
-
-// 指针锁定失败。
-// 有些环境（部分 Edge 版本、嵌入在受限容器里的页面）会持续拒绝 requestPointerLock。
-// 连续失败 3 次就承认这个事实，明确告诉用户走拖拽模式，而不是让他一直点。
-document.addEventListener('pointerlockerror', () => {
-  lockFailCount++;
-  if (!started) return;
-
-  // 这个环境拿不到指针锁定（典型情况：artifact 页面在 iframe 里，
-  // 父页没给 allow="pointer-lock"，浏览器会硬拒绝）。
-  // 失败一次就切到「免按住转向」：光标隐藏，移动鼠标即转视角，
-  // 靠近窗口边缘自动归位，手感接近指针锁定。
-  if (lockFailCount >= 1 && !controller?.isFreeLook?.()) {
-    pointerMode = 'freelook';
-    controller?.setFreeLook(true);
-    hud.setStatus('已开启免按住转向 · 直接移动鼠标即可转视角');
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && started && !document.querySelector('dialog[open]')) {
+    e.preventDefault();
+    setUiMode(!uiMode);
     return;
   }
-  pointerMode = 'freelook';
-  if (lockFailCount >= 4) {
-    hud.setStatus('移动鼠标转视角 · WASD 移动');
-  }
+  if (!started || e.repeat || uiMode || document.body.classList.contains('is-intro')) return;
+  if (e.code === 'KeyG') { e.preventDefault(); startTour(); }
+  else if (e.code === 'KeyH') { e.preventDefault(); toggleAudioOnly(); }
+  else if (e.code === 'KeyC') { e.preventDefault(); startCompare(); }
+  else if (e.code === 'KeyO' && SCENES[sceneIndex].id === 'ring') {
+    e.preventDefault();
+    const next = !orbit?.enabled;
+    hud.setOrbitEnabled(next);
+    audio.setRoomMode(next);
+    orbit?.setEnabled(next);
+    updateOrbitRoom();
+  } else if (tour && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) cancelTour();
 });
-
-/* ---------- ESC：暂停转向、放出鼠标 ----------
- *
- * 玩家需要 ESC 做什么：停下来、能看见鼠标、能点 HUD（换场景、调音量、上传音乐）。
- *
- * 两种环境要分开处理：
- *   - 指针锁定成功的环境：ESC 由浏览器自己退出指针锁，我只要同步状态
- *   - 免按住模式（artifact 的 iframe 里）：没有指针锁，ESC 浏览器不管，
- *     必须自己拦
- * 所以统一在这里处理，按一下切换「转向中 ↔ 可操作」。
- */
-function enterUiMode() {
-  if (uiMode) return;
-  uiMode = true;
-  controller?.pause();
-  controller?.setEnabled(false);   // 同时禁用 WASD，免得调滑块时角色乱跑
-  document.body.classList.add('is-ui-mode');
-  hud.setStatus('已暂停 · 点画面或再按 Esc 继续');
-}
-
-function exitUiMode() {
-  if (!uiMode) return;
-  uiMode = false;
-  controller?.setEnabled(true);
-  controller?.resume();
-  document.body.classList.remove('is-ui-mode');
-  hud.setStatus('');
-}
-
-window.addEventListener('keydown', (e) => {
-  if (e.code !== 'Escape' || !started) return;
-  // 指针锁定时 ESC 会先被浏览器用来退出锁，这里只管非锁定环境
-  if (document.pointerLockElement) return;
-  e.preventDefault();
-  if (uiMode) exitUiMode();
-  else enterUiMode();
-});
-
-// 模式键位：G 导览 / H 纯听觉 / C 快速对比。intro 卡开着时不响应。
-window.addEventListener('keydown', (e) => {
-  if (!started || e.repeat) return;
-  if (!document.body.classList.contains('is-intro')) {
-    if (e.code === 'KeyG') { e.preventDefault(); startTour(); return; }
-    if (e.code === 'KeyH') { e.preventDefault(); toggleAudioOnly(); return; }
-    if (e.code === 'KeyC') { e.preventDefault(); startCompare(); return; }
-    // WASD 任何移动意图取消导览
-    if (tour && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) cancelTour();
-  }
-});
-
-// 在 UI 模式里点画面（不是点按钮）就恢复
-canvas.addEventListener('click', () => {
-  if (uiMode) exitUiMode();
-});
-
-// 切场景时如果停在 UI 模式，要清掉，否则新场景进来是冻结的
-
+canvas.addEventListener('click', () => { if (uiMode) setUiMode(false); });
 
 /* ---------- 画质自适应 ----------
- *
  * 同一个页面在 Chrome 上 60fps、在 Edge 上卡成幻灯片，根因是两个浏览器
  * 的 WebGL 后端路径不同（Chrome 走 ANGLE/D3D11 的直通，Edge 有时落到
  * 更慢的合成路径）。这不是代码 bug，是运行环境差异，只能自适应。
@@ -50218,6 +49577,8 @@ function frame() {
   if (audio && controller) {
     audio.setListener(controller.position.x, controller.position.z);
     ambience?.setListener(controller.position.x, 1.5, controller.position.z);
+    ambience?.update(audio.getState().weights);
+    if (orbit?.enabled) updateOrbitRoom();
   }
   // 环绕音源：绕听者飞行 + 发光小球跟随。只有挂上音乐源后才动
   orbit?.update(dt, { x: controller?.position.x ?? 0, y: 1.5, z: controller?.position.z ?? 0 },
@@ -50245,17 +49606,20 @@ window.__acousticSpace = {
   get sceneData() { return authored; },
   get engine() { return engine; },
   get sceneIndex() { return sceneIndex; },
+  get hud() { return hud; },
+  get bgPlayEnabled() { return bgPlayEnabled; },
+  get uiMode() { return uiMode; },
   scenes: SCENES.map((s) => ({ id: s.id, label: s.label })),
   start,
   switchScene,
   startTour,
   startCompare,
   toggleAudioOnly,
+  togglePlay,
   get audioOnly() { return audioOnly; },
   get tourActive() { return !!tour; },
   get compareActive() { return !!compare; },
   get qualityLevel() { return qualityLevel; },
-  get pointerMode() { return pointerMode; },
   adaptQuality,
   inspect() {
     let meshes = 0, triangles = 0;
@@ -50299,10 +49663,6 @@ body {
   background: #ebe7f3;
 }
 
-#scene.is-dragging {
-  cursor: none;
-}
-
 #scene {
   position: fixed;
   inset: 0;
@@ -50310,11 +49670,7 @@ body {
   width: 100%;
   height: 100%;
   touch-action: none;
-  /* 默认隐藏光标：这是第一人称漫游，光标留着会一直挡在画面中间。
-     原来这里是 grab（手掌），玩家会误以为可以拖动，但实际是拖动视角，
-     手掌图标给出了错误的心理暗示，也解释了"为什么变手掌"。
-     需要看见光标时（开场卡、菜单）由 .is-cursor 覆盖。 */
-  cursor: none;
+  cursor: default;
 }
 
 /* 开场卡打开时恢复普通光标，玩家要点按钮 */
@@ -51207,29 +50563,9 @@ body.is-intro .hud {
   }
 }
 
-/* ---------- 指针锁定状态 ---------- */
-/* 光标一律隐藏（见 #scene 的 cursor: none），锁定与否靠准星亮度和
-   底部提示条表达。不再依赖 cursor 形状——Shape 表达不了状态，
-   而且浏览器在 pointer lock 失败时不会给出任何视觉反馈。 */
-
-/* 未锁定时把准星压暗，明确「现在不是在漫游状态」 */
-
-/* ---------- 免按住转向模式 ---------- */
-/* 光标在这个模式下完全隐藏，因为鼠标位移被用来转视角，
-   光标停在原位反而会误导（尤其是靠近边缘自动归位的时候） */
-body.is-freelook #scene,
-body.is-freelook .hud {
-  cursor: none;
-}
-
-/* 但 UI 控件要恢复指针，否则点不到 */
-body.is-freelook .hud-btn,
-body.is-freelook .hud-range,
-body.is-freelook .hud-track,
-body.is-freelook input,
-body.is-freelook button {
-  cursor: pointer;
-}
+/* ---------- 固定第三人称视角 ----------
+ * 相机不旋转，正常光标始终可用；不申请指针锁定。
+ */
 
 
 /* ---------- ESC 暂停 / 可操作 UI 模式 ---------- */
@@ -51452,6 +50788,7 @@ body.is-ui-mode::before {
   transform: translateY(0);
   font-family: var(--hud-font);
   z-index: 2;
+  pointer-events: auto;
 }
 
 .hud-audio-only-btn.is-active {

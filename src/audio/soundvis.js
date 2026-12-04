@@ -92,11 +92,17 @@ export function createSoundVis(scene, zones, getAvatarPos, getCameraPos) {
   return {
     update,
     setVisible(v) { group.visible = v; },
-    setOpacity(v) { opacity = Math.max(0.02, Math.min(1, v)); },
+    setOpacity(v) {
+      opacity = Math.max(0.02, Math.min(1, v));
+      directMat.opacity = opacity;
+      for (const { mat, zone } of zoneLines) mat.opacity = opacity * Math.min(1.6, (zone.weight || 0) * 2.2);
+    },
     get visible() { return group.visible; },
     dispose() {
       scene.remove(group);
-      zoneLines.forEach((z) => z.line.geometry.dispose());
+      directGeo.dispose();
+      directMat.dispose();
+      zoneLines.forEach((z) => { z.line.geometry.dispose(); z.mat.dispose(); });
     },
   };
 }

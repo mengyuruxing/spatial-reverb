@@ -14,6 +14,8 @@ import { chromium } from 'playwright';
 import { createServer } from 'node:http';
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+process.chdir(fileURLToPath(new URL('../', import.meta.url)));
 
 const OUT = process.argv[2]
   || resolve('网页截图', `verify-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}`);

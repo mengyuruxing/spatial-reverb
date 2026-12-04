@@ -99,10 +99,13 @@ export function pbrMaterial(kind, opts = {}) {
     emissive = null,
     emissiveIntensity = 1,
     color = 0xffffff,
-    physical = needsPhysical(base),
+    physical = needsPhysical(base, opts),
     side = THREE.FrontSide,
     transparent = false,
     opacity = 1,
+    clearcoat,
+    clearcoatRoughness,
+    transmission,
     ...rest
   } = opts;
 
@@ -148,8 +151,9 @@ export function pbrMaterial(kind, opts = {}) {
   return m;
 }
 
-function needsPhysical(base) {
-  return base.clearcoat != null || base.transmission != null;
+function needsPhysical(base, opts) {
+  return base.clearcoat != null || base.transmission != null
+    || opts.clearcoat != null || opts.clearcoatRoughness != null || opts.transmission != null;
 }
 
 /* 自发光面（灯、彩窗、出口标识）。

@@ -46,13 +46,13 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
   // 出生朝向的正弦余弦（视角恒定的基准：相机永远从这个方位看球）
   const SPAWN_SIN = Math.sin(yaw + Math.PI);
   const SPAWN_COS = Math.cos(yaw + Math.PI);
-  let orbitYaw = 0;        // 保留变量（兼容，不再改变）
-  let orbitPitch = 0.32;   // 俯仰
+  let orbitPitch = 0.32;   // 固定俯仰
   let camDistance = 4.2;
 
   /* ---------- 输入状态 ---------- */
   const keys = new Set();
   let enabled = true;
+  const touchMove = { x: 0, z: 0 };
   const joy = { active: false, id: -1, cx: 0, cy: 0, x: 0, y: 0 };
 
   function collides(x, z) {
@@ -115,7 +115,8 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
 
   /* ---------- 键盘（桌面白送，映射到同一移动矢量） ---------- */
   const onKeyDown = (e) => {
-    if (e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA') return;
+    if (e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA' || !enabled) return;
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight'].includes(e.code)) e.preventDefault();
     keys.add(e.code);
   };
   const onKeyUp = (e) => keys.delete(e.code);
@@ -137,10 +138,11 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
   const _fwd = new THREE.Vector3();
   function update(dt) {
     // 输入合成：键盘 + 摇杆
+    if (!enabled) return;
     let f = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
     let r = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-    f += -joy.y;   // 摇杆上推 = 前进
-    r += joy.x;
+    f += -joy.y + touchMove.z;
+    r += joy.x + touchMove.x;
     const mag = Math.hypot(f, r);
     if (mag > 1) { f /= mag; r /= mag; }
 
@@ -150,7 +152,7 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     const rx = -fz, rz = fx;                        // 屏幕右方
     const vx = fx * f + rx * r;
     const vz = fz * f + rz * r;
-    const speed = CAMERA.walkSpeed * 1.05;
+    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? CAMERA.runSpeed : CAMERA.walkSpeed) * 1.05;
     const tx = vx * speed;
     const tz = vz * speed;
 
@@ -205,7 +207,17 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     reset(p, _y) {
       position.set(p[0], 0, p[2]);
       velocity.set(0, 0, 0);
+      touchMove.x = 0; touchMove.z = 0;
+      joy.active = false; joy.x = 0; joy.y = 0;
+      joyBase.classList.remove('is-active');
     },
+    setMoveOverride(dir, active) {
+      if (dir === 'forward') touchMove.z = active ? 1 : (touchMove.z > 0 ? 0 : touchMove.z);
+      else if (dir === 'back') touchMove.z = active ? -1 : (touchMove.z < 0 ? 0 : touchMove.z);
+      else if (dir === 'right') touchMove.x = active ? 1 : (touchMove.x > 0 ? 0 : touchMove.x);
+      else if (dir === 'left') touchMove.x = active ? -1 : (touchMove.x < 0 ? 0 : touchMove.x);
+    },
+    inspect() { return { enabled, position: position.toArray(), keys: [...keys], touchMove: { ...touchMove } }; },
     lock() {},
     unlock() {},
     pause() {},

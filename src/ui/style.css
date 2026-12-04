@@ -12,10 +12,6 @@ body {
   background: #ebe7f3;
 }
 
-#scene.is-dragging {
-  cursor: none;
-}
-
 #scene {
   position: fixed;
   inset: 0;
@@ -23,11 +19,7 @@ body {
   width: 100%;
   height: 100%;
   touch-action: none;
-  /* 默认隐藏光标：这是第一人称漫游，光标留着会一直挡在画面中间。
-     原来这里是 grab（手掌），玩家会误以为可以拖动，但实际是拖动视角，
-     手掌图标给出了错误的心理暗示，也解释了"为什么变手掌"。
-     需要看见光标时（开场卡、菜单）由 .is-cursor 覆盖。 */
-  cursor: none;
+  cursor: default;
 }
 
 /* 开场卡打开时恢复普通光标，玩家要点按钮 */
@@ -920,29 +912,9 @@ body.is-intro .hud {
   }
 }
 
-/* ---------- 指针锁定状态 ---------- */
-/* 光标一律隐藏（见 #scene 的 cursor: none），锁定与否靠准星亮度和
-   底部提示条表达。不再依赖 cursor 形状——Shape 表达不了状态，
-   而且浏览器在 pointer lock 失败时不会给出任何视觉反馈。 */
-
-/* 未锁定时把准星压暗，明确「现在不是在漫游状态」 */
-
-/* ---------- 免按住转向模式 ---------- */
-/* 光标在这个模式下完全隐藏，因为鼠标位移被用来转视角，
-   光标停在原位反而会误导（尤其是靠近边缘自动归位的时候） */
-body.is-freelook #scene,
-body.is-freelook .hud {
-  cursor: none;
-}
-
-/* 但 UI 控件要恢复指针，否则点不到 */
-body.is-freelook .hud-btn,
-body.is-freelook .hud-range,
-body.is-freelook .hud-track,
-body.is-freelook input,
-body.is-freelook button {
-  cursor: pointer;
-}
+/* ---------- 固定第三人称视角 ----------
+ * 相机不旋转，正常光标始终可用；不申请指针锁定。
+ */
 
 
 /* ---------- ESC 暂停 / 可操作 UI 模式 ---------- */
@@ -1165,6 +1137,7 @@ body.is-ui-mode::before {
   transform: translateY(0);
   font-family: var(--hud-font);
   z-index: 2;
+  pointer-events: auto;
 }
 
 .hud-audio-only-btn.is-active {
