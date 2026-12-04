@@ -43,7 +43,9 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
   const camOffset = new THREE.Vector3(0, 2.6, 4.2);   // 后上方
   const camPos = new THREE.Vector3();
   const lookTarget = new THREE.Vector3();
-  let camLocked = false;   // 固定机位：第一帧摆好后不再动
+  // 出生朝向的正弦余弦（视角恒定的基准：相机永远从这个方位看球）
+  const SPAWN_SIN = Math.sin(yaw + Math.PI);
+  const SPAWN_COS = Math.cos(yaw + Math.PI);
   let orbitYaw = 0;        // 保留变量（兼容，不再改变）
   let orbitPitch = 0.32;   // 俯仰
   let camDistance = 4.2;
@@ -142,18 +144,12 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     const mag = Math.hypot(f, r);
     if (mag > 1) { f /= mag; r /= mag; }
 
-    // 移动方向 = 相机当前朝向的水平投影（推杆上=往屏幕深处走）。
-    // 直接从相机实际位置算，不依赖 heading/orbitYaw 的相位组合——
-    // 之前的 bug 是移动向量与相机环绕角叠加，推杆时化身斜着走，
-    // 相机再跟着转，视觉成了「绕着看不见的点转圈」。
-    const camDir = new THREE.Vector3().subVectors(position, camera.position);
-    camDir.y = 0;
-    if (camDir.lengthSq() < 1e-6) camDir.set(0, 0, -1);
-    camDir.normalize();
-    // 屏幕右方向 = 前向 × 上
-    const camRight = new THREE.Vector3(-camDir.z, 0, camDir.x);
-    const vx = camDir.x * f + camRight.x * r;
-    const vz = camDir.z * f + camRight.z * r;
+    // 移动方向基准 = 相机方位（SPAWN 恒定）：推上=往屏幕深处走。
+    // 用常量而非相机实时位置——相机在跟球平移，实时反算会漂。
+    const fx = SPAWN_SIN, fz = SPAWN_COS;          // 屏幕上方 = 远离镜头
+    const rx = -fz, rz = fx;                        // 屏幕右方
+    const vx = fx * f + rx * r;
+    const vz = fz * f + rz * r;
     const speed = CAMERA.walkSpeed * 1.05;
     const tx = vx * speed;
     const tz = vz * speed;
@@ -178,19 +174,20 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     body.position.y = 0.9 + Math.sin(performance.now() * 0.002) * 0.03;
 
     // 相机：化身 + 球坐标偏移，带平滑
-    // 镜头完全固定（主人拍板）：相机钉在出生点后上方的固定机位，
-    // 只看场景中心方向，不跟球、不转。球自己在场景里跑。
-    if (!camLocked) {
-      const camYaw = heading;
+    // 第三人称跟随（主人拍板）：镜头绑在球身后固定视角——
+    // 始终从「出生朝向」的同一方位看球，球走到哪镜头跟到哪，
+    // 但视角本身不转（就像一个摄影机架在球头上方跟着平移）。
+    // 移动方向也恒定：推上=远离镜头，推下=走近，所见即所得。
+    {
       const cy = Math.cos(orbitPitch), sy = Math.sin(orbitPitch);
       camPos.set(
-        position.x + Math.sin(camYaw) * cy * camDistance,
+        position.x + SPAWN_SIN * cy * camDistance,
         1.2 + sy * camDistance,
-        position.z + Math.cos(camYaw) * cy * camDistance,
+        position.z + SPAWN_COS * cy * camDistance,
       );
-      camera.position.copy(camPos);
-      camera.lookAt(position.x, 1.0, position.z);
-      camLocked = true;   // 第一帧摆好机位后就再也不动
+      camera.position.lerp(camPos, 1 - Math.exp(-dt * 10));
+      lookTarget.set(position.x, 1.0, position.z);
+      camera.lookAt(lookTarget);
     }
 
     ringMat.opacity = 0.28 + 0.14 * Math.sin(performance.now() * 0.003);
@@ -200,6 +197,7 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
 
   return {
     group,
+    camera,   // 导览/对比的 reset 需要读 camera.rotation.y
     position,          // 化身世界坐标（y=0 平面）——听者与音频系统用这个
     update,
     setEnabled(v) { enabled = v; if (!v) keys.clear(); },
@@ -207,7 +205,6 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     reset(p, _y) {
       position.set(p[0], 0, p[2]);
       velocity.set(0, 0, 0);
-      camLocked = false;   // 下一帧在新生化身后重摆机位
     },
     lock() {},
     unlock() {},

@@ -38203,7 +38203,6 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
   // 化身状态：独立于相机的世界坐标
   const position = new Vector3(spawn[0], 0, spawn[2]);
   const velocity = new Vector3();
-  let heading = yaw + Math.PI;    // 化身朝向（弧度）
 
   /* ---------- 化身外观：发光小球 + 底环 ---------- */
   const group = new Group();
@@ -38229,8 +38228,10 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
   /* ---------- 相机跟随参数 ---------- */
   new Vector3(0, 2.6, 4.2);   // 后上方
   const camPos = new Vector3();
-  new Vector3();
-  let camLocked = false;   // 固定机位：第一帧摆好后不再动
+  const lookTarget = new Vector3();
+  // 出生朝向的正弦余弦（视角恒定的基准：相机永远从这个方位看球）
+  const SPAWN_SIN = Math.sin(yaw + Math.PI);
+  const SPAWN_COS = Math.cos(yaw + Math.PI);
   let orbitPitch = 0.32;   // 俯仰
   let camDistance = 4.2;
 
@@ -38328,18 +38329,12 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     const mag = Math.hypot(f, r);
     if (mag > 1) { f /= mag; r /= mag; }
 
-    // 移动方向 = 相机当前朝向的水平投影（推杆上=往屏幕深处走）。
-    // 直接从相机实际位置算，不依赖 heading/orbitYaw 的相位组合——
-    // 之前的 bug 是移动向量与相机环绕角叠加，推杆时化身斜着走，
-    // 相机再跟着转，视觉成了「绕着看不见的点转圈」。
-    const camDir = new Vector3().subVectors(position, camera.position);
-    camDir.y = 0;
-    if (camDir.lengthSq() < 1e-6) camDir.set(0, 0, -1);
-    camDir.normalize();
-    // 屏幕右方向 = 前向 × 上
-    const camRight = new Vector3(-camDir.z, 0, camDir.x);
-    const vx = camDir.x * f + camRight.x * r;
-    const vz = camDir.z * f + camRight.z * r;
+    // 移动方向基准 = 相机方位（SPAWN 恒定）：推上=往屏幕深处走。
+    // 用常量而非相机实时位置——相机在跟球平移，实时反算会漂。
+    const fx = SPAWN_SIN, fz = SPAWN_COS;          // 屏幕上方 = 远离镜头
+    const rx = -fz, rz = fx;                        // 屏幕右方
+    const vx = fx * f + rx * r;
+    const vz = fz * f + rz * r;
     const speed = CAMERA.walkSpeed * 1.05;
     const tx = vx * speed;
     const tz = vz * speed;
@@ -38353,39 +38348,35 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     // 移动时化身面朝移动方向（只影响模型，不影响相机）
     const sp = Math.hypot(velocity.x, velocity.z);
     if (sp > 0.4) {
-      const targetHeading = Math.atan2(-velocity.x, -velocity.z);
-      let d = targetHeading - heading;
-      while (d > Math.PI) d -= TAU;
-      while (d < -Math.PI) d += TAU;
-      heading += d * Math.min(1, dt * 8);
+      Math.atan2(-velocity.x, -velocity.z);
     }
 
     // 化身小球呼吸起伏
     body.position.y = 0.9 + Math.sin(performance.now() * 0.002) * 0.03;
 
     // 相机：化身 + 球坐标偏移，带平滑
-    // 镜头完全固定（主人拍板）：相机钉在出生点后上方的固定机位，
-    // 只看场景中心方向，不跟球、不转。球自己在场景里跑。
-    if (!camLocked) {
-      const camYaw = heading;
+    // 第三人称跟随（主人拍板）：镜头绑在球身后固定视角——
+    // 始终从「出生朝向」的同一方位看球，球走到哪镜头跟到哪，
+    // 但视角本身不转（就像一个摄影机架在球头上方跟着平移）。
+    // 移动方向也恒定：推上=远离镜头，推下=走近，所见即所得。
+    {
       const cy = Math.cos(orbitPitch), sy = Math.sin(orbitPitch);
       camPos.set(
-        position.x + Math.sin(camYaw) * cy * camDistance,
+        position.x + SPAWN_SIN * cy * camDistance,
         1.2 + sy * camDistance,
-        position.z + Math.cos(camYaw) * cy * camDistance,
+        position.z + SPAWN_COS * cy * camDistance,
       );
-      camera.position.copy(camPos);
-      camera.lookAt(position.x, 1.0, position.z);
-      camLocked = true;   // 第一帧摆好机位后就再也不动
+      camera.position.lerp(camPos, 1 - Math.exp(-dt * 10));
+      lookTarget.set(position.x, 1.0, position.z);
+      camera.lookAt(lookTarget);
     }
 
     ringMat.opacity = 0.28 + 0.14 * Math.sin(performance.now() * 0.003);
   }
 
-  const TAU = Math.PI * 2;
-
   return {
     group,
+    camera,   // 导览/对比的 reset 需要读 camera.rotation.y
     position,          // 化身世界坐标（y=0 平面）——听者与音频系统用这个
     update,
     setEnabled(v) { enabled = v; if (!v) keys.clear(); },
@@ -38393,7 +38384,6 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     reset(p, _y) {
       position.set(p[0], 0, p[2]);
       velocity.set(0, 0, 0);
-      camLocked = false;   // 下一帧在新生化身后重摆机位
     },
     lock() {},
     unlock() {},
@@ -47172,27 +47162,38 @@ const clamp01$1 = (v) => {
 /* ---------------------------------------------------------------- 工具 */
 
 async function fetchArrayBuffer(url, onProgress) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url} 返回 ${res.status}`);
-  const total = Number(res.headers.get('content-length')) || 0;
-  if (!res.body || !total || !onProgress) return res.arrayBuffer();
-  const reader = res.body.getReader();
-  const chunks = [];
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.length;
-    onProgress(received / total);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`${url} 返回 ${res.status}`);
+      const total = Number(res.headers.get('content-length')) || 0;
+      if (!res.body) return res.arrayBuffer();
+      const reader = res.body.getReader();
+      const chunks = [];
+      let received = 0;
+      let lastTick = Date.now();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.length;
+        lastTick = Date.now();
+        if (onProgress && total) onProgress(received / total);
+        if (total && received >= total) break;
+      }
+      const out = new Uint8Array(received);
+      let off = 0;
+      for (const c of chunks) {
+        out.set(c, off);
+        off += c.length;
+      }
+      return out.buffer;
+    } catch (err) {
+      if (attempt === 2) throw err;
+      console.warn(`[audio] 下载中断（第 ${attempt + 1} 次），重试…`, err?.message);
+      await new Promise((r) => setTimeout(r, 1500));
+    }
   }
-  const out = new Uint8Array(received);
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.length;
-  }
-  return out.buffer;
 }
 
 /* 音频包本地缓存：第一次下载后存 IndexedDB，之后打开直接秒读。
@@ -48175,8 +48176,9 @@ function createAmbience({ getListenerPos = null, getMasterGain = null, getCtx = 
     try {
       ctx = getAudioCtx();
       master = getMaster();
-    } catch (err) {
-      emit('error', `环境声跳过：${err.message}`);
+    } catch {
+      // ctx 未就绪（音频引擎还在加载）属于正常时序，静默跳过；
+      // 下次 loadScene 会重建。不打扰用户。
       return;
     }
 

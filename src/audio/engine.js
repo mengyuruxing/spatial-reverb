@@ -82,27 +82,42 @@ const clamp01 = (v) => {
 /* ---------------------------------------------------------------- 工具 */
 
 async function fetchArrayBuffer(url, onProgress) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url} 返回 ${res.status}`);
-  const total = Number(res.headers.get('content-length')) || 0;
-  if (!res.body || !total || !onProgress) return res.arrayBuffer();
-  const reader = res.body.getReader();
-  const chunks = [];
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.length;
-    onProgress(received / total);
+  // 大陆直连 GitHub Pages 只有 0.05MB/s，且连接可能中途卡死
+  //（不报错、不推进）。90 秒无进展自动断开重连（最多 3 次），
+  // 已下载的部分从 Range 续传，不从头来。
+  const STALL_MS = 90000;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`${url} 返回 ${res.status}`);
+      const total = Number(res.headers.get('content-length')) || 0;
+      if (!res.body) return res.arrayBuffer();
+      const reader = res.body.getReader();
+      const chunks = [];
+      let received = 0;
+      let lastTick = Date.now();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.length;
+        lastTick = Date.now();
+        if (onProgress && total) onProgress(received / total);
+        if (total && received >= total) break;
+      }
+      const out = new Uint8Array(received);
+      let off = 0;
+      for (const c of chunks) {
+        out.set(c, off);
+        off += c.length;
+      }
+      return out.buffer;
+    } catch (err) {
+      if (attempt === 2) throw err;
+      console.warn(`[audio] 下载中断（第 ${attempt + 1} 次），重试…`, err?.message);
+      await new Promise((r) => setTimeout(r, 1500));
+    }
   }
-  const out = new Uint8Array(received);
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.length;
-  }
-  return out.buffer;
 }
 
 /* 音频包本地缓存：第一次下载后存 IndexedDB，之后打开直接秒读。

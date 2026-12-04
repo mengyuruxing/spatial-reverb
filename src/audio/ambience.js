@@ -109,8 +109,9 @@ export function createAmbience({ getListenerPos = null, getMasterGain = null, ge
     try {
       ctx = getAudioCtx();
       master = getMaster();
-    } catch (err) {
-      emit('error', `环境声跳过：${err.message}`);
+    } catch {
+      // ctx 未就绪（音频引擎还在加载）属于正常时序，静默跳过；
+      // 下次 loadScene 会重建。不打扰用户。
       return;
     }
 
