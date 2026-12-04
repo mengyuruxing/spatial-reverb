@@ -150,12 +150,21 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     const mag = Math.hypot(f, r);
     if (mag > 1) { f /= mag; r /= mag; }
 
-    // 相机相对化身的角度决定移动方向（推杆方向即屏幕方向）
-    const camYaw = heading + orbitYaw;
-    const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
+    // 移动方向 = 相机当前朝向的水平投影（推杆上=往屏幕深处走）。
+    // 直接从相机实际位置算，不依赖 heading/orbitYaw 的相位组合——
+    // 之前的 bug 是移动向量与相机环绕角叠加，推杆时化身斜着走，
+    // 相机再跟着转，视觉成了「绕着看不见的点转圈」。
+    const camDir = new THREE.Vector3().subVectors(position, camera.position);
+    camDir.y = 0;
+    if (camDir.lengthSq() < 1e-6) camDir.set(0, 0, -1);
+    camDir.normalize();
+    // 屏幕右方向 = 前向 × 上
+    const camRight = new THREE.Vector3(-camDir.z, 0, camDir.x);
+    const vx = camDir.x * f + camRight.x * r;
+    const vz = camDir.z * f + camRight.z * r;
     const speed = CAMERA.walkSpeed * 1.05;
-    const tx = (-sin * f + cos * r) * speed;
-    const tz = (-cos * f - sin * r) * speed;
+    const tx = vx * speed;
+    const tz = vz * speed;
 
     const blend = 1 - Math.exp(-dt * 12);
     velocity.x = THREE.MathUtils.lerp(velocity.x, tx, blend);
@@ -177,6 +186,7 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     body.position.y = 0.9 + Math.sin(performance.now() * 0.002) * 0.03;
 
     // 相机：化身 + 球坐标偏移，带平滑
+    const camYaw = heading + orbitYaw;
     const cy = Math.cos(orbitPitch), sy = Math.sin(orbitPitch);
     camPos.set(
       position.x + Math.sin(camYaw) * cy * camDistance,

@@ -193,6 +193,9 @@ export function createAmbience({ getListenerPos = null, getMasterGain = null, ge
   /* ------------------------------------------------------------ 对外控制 */
 
   function setListener(x, y, z) {
+    // 帧循环每帧都调：ctx 未就绪（音频还在加载）时静默跳过，
+    // 不能把「还没就绪」当错误刷屏
+    if (typeof getCtx !== 'function' || !getCtx()) return;
     try {
       const ctx = getAudioCtx();
       const l = ctx.listener;
