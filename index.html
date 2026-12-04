@@ -31499,6 +31499,287 @@ class InstancedMesh extends Mesh {
 
 }
 
+class LineBasicMaterial extends Material {
+
+	constructor( parameters ) {
+
+		super();
+
+		this.isLineBasicMaterial = true;
+
+		this.type = 'LineBasicMaterial';
+
+		this.color = new Color( 0xffffff );
+
+		this.map = null;
+
+		this.linewidth = 1;
+		this.linecap = 'round';
+		this.linejoin = 'round';
+
+		this.fog = true;
+
+		this.setValues( parameters );
+
+	}
+
+
+	copy( source ) {
+
+		super.copy( source );
+
+		this.color.copy( source.color );
+
+		this.map = source.map;
+
+		this.linewidth = source.linewidth;
+		this.linecap = source.linecap;
+		this.linejoin = source.linejoin;
+
+		this.fog = source.fog;
+
+		return this;
+
+	}
+
+}
+
+const _vStart = /*@__PURE__*/ new Vector3();
+const _vEnd = /*@__PURE__*/ new Vector3();
+
+const _inverseMatrix$1 = /*@__PURE__*/ new Matrix4();
+const _ray$1 = /*@__PURE__*/ new Ray();
+const _sphere$1 = /*@__PURE__*/ new Sphere();
+
+const _intersectPointOnRay = /*@__PURE__*/ new Vector3();
+const _intersectPointOnSegment = /*@__PURE__*/ new Vector3();
+
+class Line extends Object3D {
+
+	constructor( geometry = new BufferGeometry(), material = new LineBasicMaterial() ) {
+
+		super();
+
+		this.isLine = true;
+
+		this.type = 'Line';
+
+		this.geometry = geometry;
+		this.material = material;
+
+		this.updateMorphTargets();
+
+	}
+
+	copy( source, recursive ) {
+
+		super.copy( source, recursive );
+
+		this.material = Array.isArray( source.material ) ? source.material.slice() : source.material;
+		this.geometry = source.geometry;
+
+		return this;
+
+	}
+
+	computeLineDistances() {
+
+		const geometry = this.geometry;
+
+		// we assume non-indexed geometry
+
+		if ( geometry.index === null ) {
+
+			const positionAttribute = geometry.attributes.position;
+			const lineDistances = [ 0 ];
+
+			for ( let i = 1, l = positionAttribute.count; i < l; i ++ ) {
+
+				_vStart.fromBufferAttribute( positionAttribute, i - 1 );
+				_vEnd.fromBufferAttribute( positionAttribute, i );
+
+				lineDistances[ i ] = lineDistances[ i - 1 ];
+				lineDistances[ i ] += _vStart.distanceTo( _vEnd );
+
+			}
+
+			geometry.setAttribute( 'lineDistance', new Float32BufferAttribute( lineDistances, 1 ) );
+
+		} else {
+
+			console.warn( 'THREE.Line.computeLineDistances(): Computation only possible with non-indexed BufferGeometry.' );
+
+		}
+
+		return this;
+
+	}
+
+	raycast( raycaster, intersects ) {
+
+		const geometry = this.geometry;
+		const matrixWorld = this.matrixWorld;
+		const threshold = raycaster.params.Line.threshold;
+		const drawRange = geometry.drawRange;
+
+		// Checking boundingSphere distance to ray
+
+		if ( geometry.boundingSphere === null ) geometry.computeBoundingSphere();
+
+		_sphere$1.copy( geometry.boundingSphere );
+		_sphere$1.applyMatrix4( matrixWorld );
+		_sphere$1.radius += threshold;
+
+		if ( raycaster.ray.intersectsSphere( _sphere$1 ) === false ) return;
+
+		//
+
+		_inverseMatrix$1.copy( matrixWorld ).invert();
+		_ray$1.copy( raycaster.ray ).applyMatrix4( _inverseMatrix$1 );
+
+		const localThreshold = threshold / ( ( this.scale.x + this.scale.y + this.scale.z ) / 3 );
+		const localThresholdSq = localThreshold * localThreshold;
+
+		const step = this.isLineSegments ? 2 : 1;
+
+		const index = geometry.index;
+		const attributes = geometry.attributes;
+		const positionAttribute = attributes.position;
+
+		if ( index !== null ) {
+
+			const start = Math.max( 0, drawRange.start );
+			const end = Math.min( index.count, ( drawRange.start + drawRange.count ) );
+
+			for ( let i = start, l = end - 1; i < l; i += step ) {
+
+				const a = index.getX( i );
+				const b = index.getX( i + 1 );
+
+				const intersect = checkIntersection( this, raycaster, _ray$1, localThresholdSq, a, b );
+
+				if ( intersect ) {
+
+					intersects.push( intersect );
+
+				}
+
+			}
+
+			if ( this.isLineLoop ) {
+
+				const a = index.getX( end - 1 );
+				const b = index.getX( start );
+
+				const intersect = checkIntersection( this, raycaster, _ray$1, localThresholdSq, a, b );
+
+				if ( intersect ) {
+
+					intersects.push( intersect );
+
+				}
+
+			}
+
+		} else {
+
+			const start = Math.max( 0, drawRange.start );
+			const end = Math.min( positionAttribute.count, ( drawRange.start + drawRange.count ) );
+
+			for ( let i = start, l = end - 1; i < l; i += step ) {
+
+				const intersect = checkIntersection( this, raycaster, _ray$1, localThresholdSq, i, i + 1 );
+
+				if ( intersect ) {
+
+					intersects.push( intersect );
+
+				}
+
+			}
+
+			if ( this.isLineLoop ) {
+
+				const intersect = checkIntersection( this, raycaster, _ray$1, localThresholdSq, end - 1, start );
+
+				if ( intersect ) {
+
+					intersects.push( intersect );
+
+				}
+
+			}
+
+		}
+
+	}
+
+	updateMorphTargets() {
+
+		const geometry = this.geometry;
+
+		const morphAttributes = geometry.morphAttributes;
+		const keys = Object.keys( morphAttributes );
+
+		if ( keys.length > 0 ) {
+
+			const morphAttribute = morphAttributes[ keys[ 0 ] ];
+
+			if ( morphAttribute !== undefined ) {
+
+				this.morphTargetInfluences = [];
+				this.morphTargetDictionary = {};
+
+				for ( let m = 0, ml = morphAttribute.length; m < ml; m ++ ) {
+
+					const name = morphAttribute[ m ].name || String( m );
+
+					this.morphTargetInfluences.push( 0 );
+					this.morphTargetDictionary[ name ] = m;
+
+				}
+
+			}
+
+		}
+
+	}
+
+}
+
+function checkIntersection( object, raycaster, ray, thresholdSq, a, b ) {
+
+	const positionAttribute = object.geometry.attributes.position;
+
+	_vStart.fromBufferAttribute( positionAttribute, a );
+	_vEnd.fromBufferAttribute( positionAttribute, b );
+
+	const distSq = ray.distanceSqToSegment( _vStart, _vEnd, _intersectPointOnRay, _intersectPointOnSegment );
+
+	if ( distSq > thresholdSq ) return;
+
+	_intersectPointOnRay.applyMatrix4( object.matrixWorld ); // Move back to world space for distance calculation
+
+	const distance = raycaster.ray.origin.distanceTo( _intersectPointOnRay );
+
+	if ( distance < raycaster.near || distance > raycaster.far ) return;
+
+	return {
+
+		distance: distance,
+		// What do we want? intersection point on the ray or on the segment??
+		// point: raycaster.ray.at( distance ),
+		point: _intersectPointOnSegment.clone().applyMatrix4( object.matrixWorld ),
+		index: a,
+		face: null,
+		faceIndex: null,
+		barycoord: null,
+		object: object
+
+	};
+
+}
+
 class PointsMaterial extends Material {
 
 	constructor( parameters ) {
@@ -35813,6 +36094,127 @@ function toJSON$1( shapes, options, data ) {
 
 }
 
+class RingGeometry extends BufferGeometry {
+
+	constructor( innerRadius = 0.5, outerRadius = 1, thetaSegments = 32, phiSegments = 1, thetaStart = 0, thetaLength = Math.PI * 2 ) {
+
+		super();
+
+		this.type = 'RingGeometry';
+
+		this.parameters = {
+			innerRadius: innerRadius,
+			outerRadius: outerRadius,
+			thetaSegments: thetaSegments,
+			phiSegments: phiSegments,
+			thetaStart: thetaStart,
+			thetaLength: thetaLength
+		};
+
+		thetaSegments = Math.max( 3, thetaSegments );
+		phiSegments = Math.max( 1, phiSegments );
+
+		// buffers
+
+		const indices = [];
+		const vertices = [];
+		const normals = [];
+		const uvs = [];
+
+		// some helper variables
+
+		let radius = innerRadius;
+		const radiusStep = ( ( outerRadius - innerRadius ) / phiSegments );
+		const vertex = new Vector3();
+		const uv = new Vector2();
+
+		// generate vertices, normals and uvs
+
+		for ( let j = 0; j <= phiSegments; j ++ ) {
+
+			for ( let i = 0; i <= thetaSegments; i ++ ) {
+
+				// values are generate from the inside of the ring to the outside
+
+				const segment = thetaStart + i / thetaSegments * thetaLength;
+
+				// vertex
+
+				vertex.x = radius * Math.cos( segment );
+				vertex.y = radius * Math.sin( segment );
+
+				vertices.push( vertex.x, vertex.y, vertex.z );
+
+				// normal
+
+				normals.push( 0, 0, 1 );
+
+				// uv
+
+				uv.x = ( vertex.x / outerRadius + 1 ) / 2;
+				uv.y = ( vertex.y / outerRadius + 1 ) / 2;
+
+				uvs.push( uv.x, uv.y );
+
+			}
+
+			// increase the radius for next row of vertices
+
+			radius += radiusStep;
+
+		}
+
+		// indices
+
+		for ( let j = 0; j < phiSegments; j ++ ) {
+
+			const thetaSegmentLevel = j * ( thetaSegments + 1 );
+
+			for ( let i = 0; i < thetaSegments; i ++ ) {
+
+				const segment = i + thetaSegmentLevel;
+
+				const a = segment;
+				const b = segment + thetaSegments + 1;
+				const c = segment + thetaSegments + 2;
+				const d = segment + 1;
+
+				// faces
+
+				indices.push( a, b, d );
+				indices.push( b, c, d );
+
+			}
+
+		}
+
+		// build geometry
+
+		this.setIndex( indices );
+		this.setAttribute( 'position', new Float32BufferAttribute( vertices, 3 ) );
+		this.setAttribute( 'normal', new Float32BufferAttribute( normals, 3 ) );
+		this.setAttribute( 'uv', new Float32BufferAttribute( uvs, 2 ) );
+
+	}
+
+	copy( source ) {
+
+		super.copy( source );
+
+		this.parameters = Object.assign( {}, source.parameters );
+
+		return this;
+
+	}
+
+	static fromJSON( data ) {
+
+		return new RingGeometry( data.innerRadius, data.outerRadius, data.thetaSegments, data.phiSegments, data.thetaStart, data.thetaLength );
+
+	}
+
+}
+
 class ShapeGeometry extends BufferGeometry {
 
 	constructor( shapes = new Shape( [ new Vector2( 0, 0.5 ), new Vector2( -0.5, -0.5 ), new Vector2( 0.5, -0.5 ) ] ), curveSegments = 12 ) {
@@ -37785,26 +38187,63 @@ const PALETTE = Object.freeze({
   fill: 0x8098c8,
 });
 
-// First-person controls with pointer lock, drag fallback and axis-separated AABB collision.
-function createController(canvas, camera, colliders, spawn, yaw = 0) {
-  const position = new Vector3(...spawn);
-  const keys = new Set();
-  const velocity = new Vector3();
-  // Scene yaw=0 means looking toward +Z (three.js default looks toward -Z).
-  const euler = new Euler(0, yaw + Math.PI, 0, 'YXZ');
-  const playerRadius = 0.28;
-  let dragging = false;
-  let lastX = 0;
-  let lastY = 0;
-  let enabled = true;
+/* ============================================================
+   第三人称化身与虚拟摇杆
+   ============================================================
 
-  camera.position.copy(position);
-  camera.rotation.copy(euler);
+   化身是一个发光小球（声学上它就是「声源载体」：音乐挂在它
+   身上，走到哪响到哪）。相机在化身后上方跟随，拖屏可环绕
+   化身观察。移动靠屏幕虚拟摇杆（触屏）或 WASD（桌面）。
+
+   听者（audio listener）= 化身：走到哪听到哪，音乐始终贴身环绕。
+   ============================================================ */
+
+
+function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
+  // 化身状态：独立于相机的世界坐标
+  const position = new Vector3(spawn[0], 0, spawn[2]);
+  const velocity = new Vector3();
+
+  /* ---------- 化身外观：发光小球 + 底环 ---------- */
+  const group = new Group();
+  const body = new Mesh(
+    new SphereGeometry(0.16, 20, 16),
+    new MeshBasicMaterial({ color: 0xffe8b8, toneMapped: false }),
+  );
+  body.position.y = 0.9;
+  group.add(body);
+
+  // 底部光环：声波扩散的暗示，随移动呼吸
+  const ringMat = new MeshBasicMaterial({
+    color: 0xffe8b8, transparent: true, opacity: 0.35,
+    side: DoubleSide, toneMapped: false, depthWrite: false,
+  });
+  const ring = new Mesh(new RingGeometry(0.22, 0.26, 32), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.02;
+  group.add(ring);
+
+  group.position.copy(position);
+
+  /* ---------- 相机跟随参数 ---------- */
+  new Vector3(0, 2.6, 4.2);   // 后上方
+  const camPos = new Vector3();
+  const lookTarget = new Vector3();
+  // 出生朝向的正弦余弦（视角恒定的基准：相机永远从这个方位看球）
+  const SPAWN_SIN = Math.sin(yaw + Math.PI);
+  const SPAWN_COS = Math.cos(yaw + Math.PI);
+  let orbitPitch = 0.32;   // 固定俯仰
+  let camDistance = 4.2;
+
+  /* ---------- 输入状态 ---------- */
+  const keys = new Set();
+  let enabled = true;
+  const touchMove = { x: 0, z: 0 };
+  const joy = { active: false, id: -1, cx: 0, cy: 0, x: 0, y: 0 };
 
   function collides(x, z) {
-    for (const b of colliders) {
-      if (x + playerRadius > b.minX && x - playerRadius < b.maxX &&
-          z + playerRadius > b.minZ && z - playerRadius < b.maxZ) return true;
+    for (const c of colliders) {
+      if (x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ) return true;
     }
     return false;
   }
@@ -37817,312 +38256,167 @@ function createController(canvas, camera, colliders, spawn, yaw = 0) {
     if (!collides(x, z)) position[axis] = next;
   }
 
-  function onKeyDown(e) {
+  /* ---------- 摇杆 DOM（动态注入，样式内联避免依赖 hud.css） ---------- */
+  const joyBase = document.createElement('div');
+  const joyKnob = document.createElement('div');
+  joyBase.className = 'avatar-joystick';
+  joyKnob.className = 'avatar-joystick-knob';
+  joyBase.appendChild(joyKnob);
+  document.body.appendChild(joyBase);
+
+  const onJoyDown = (e) => {
     if (!enabled) return;
-    keys.add(e.code);
+    joy.active = true;
+    joy.id = e.pointerId;
+    joy.cx = e.clientX; joy.cy = e.clientY;
+    joy.x = 0; joy.y = 0;
+    joyBase.classList.add('is-active');
+    e.preventDefault();
+  };
+  const onJoyMove = (e) => {
+    if (!joy.active || e.pointerId !== joy.id) return;
+    const dx = e.clientX - joy.cx, dy = e.clientY - joy.cy;
+    const max = 38;
+    const len = Math.hypot(dx, dy);
+    const cl = Math.min(len, max);
+    const nx = len > 0 ? dx / len : 0, ny = len > 0 ? dy / len : 0;
+    joyKnob.style.transform = `translate(${nx * cl}px, ${ny * cl}px)`;
+    joy.x = nx * (cl / max);
+    joy.y = ny * (cl / max);
+  };
+  const onJoyUp = (e) => {
+    if (e.pointerId !== joy.id) return;
+    joy.active = false;
+    joy.x = 0; joy.y = 0;
+    joyKnob.style.transform = '';
+    joyBase.classList.remove('is-active');
+  };
+
+  /* ---------- 触屏拖动：不做视角旋转（主人反馈：镜头不要乱转）。
+     保留事件监听只为了 preventDefault 防页面滚动。 ---------- */
+  let dragId = -1;
+  const onDown = (e) => { if (enabled) { dragId = e.pointerId; e.preventDefault?.(); } };
+  const onMove = (e) => { if (e.pointerId === dragId) e.preventDefault?.(); };
+  const onUp = (e) => { if (e.pointerId === dragId) dragId = -1; };
+
+  /* ---------- 键盘（桌面白送，映射到同一移动矢量） ---------- */
+  const onKeyDown = (e) => {
+    if (e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA' || !enabled) return;
     if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight'].includes(e.code)) e.preventDefault();
-  }
-  function onKeyUp(e) { keys.delete(e.code); }
-  function onBlur() { keys.clear(); dragging = false; }
-
-  function look(dx, dy) {
-    if (!enabled) return;
-    euler.y -= dx * CAMERA.lookSensitivity;
-    euler.x -= dy * CAMERA.lookSensitivity;
-    euler.x = MathUtils.clamp(euler.x, -1.35, 1.35);
-    camera.quaternion.setFromEuler(euler);
-  }
-
-  function onPointerDown(e) {
-    if (!enabled || e.button !== 0) return;
-    dragging = true;
-    lastX = e.clientX; lastY = e.clientY;
-    canvas.classList.add('is-dragging');
-    try {
-      canvas.setPointerCapture?.(e.pointerId);
-    } catch { /* capture is optional; drag-to-look still works */ }
-  }
-  // 拖拽模式下的额外灵敏度倍数。
-  //
-  // 为什么需要：指针锁定时鼠标可以无限移动，拖拽模式下鼠标最多走完窗口宽度
-  // （1440px），按基础灵敏度 0.0021 rad/px 只能转 173°，到不了第二圈——
-  // 这就是「只能转 150 度」的原因。
-  // 放大 3.4 倍后，一次满屏拖动 = 约 590°，足够转身。
-  // 两个模式用不同增益，原因不同：
-  //
-  // DRAG_GAIN：按住拖拽。鼠标最多走完窗口宽度（约 1440px），
-  //   按基础灵敏度转不到一圈，所以要放大。3.0 倍刚好够转身。
-  //
-  // FREELOOK_GAIN：免按住模式。因为做了边缘归位，鼠标可以无限移动，
-  //   不需要放大；放大反而会让转向飞起来（这是「灵敏度过高」的根因）。
-  //   1.25 是略高于基础值，转起来跟手又不飘。
-  const DRAG_GAIN = 3.0;
-  const FREELOOK_GAIN = 1.25;
-
-  /* ---------- 免按住转向（freelook） ----------
-   *
-   * 背景：artifact 页面在 iframe 里，父页没给 allow="pointer-lock"，
-   * requestPointerLock 会被浏览器硬拒。所以只能不锁指针地转视角。
-   *
-   * 不锁指针的核心难点是：指针会滑出窗口。滑出去之后
-   *   - pointermove 停止，视角不再响应
-   *   - 指针滑回来时，clientX 和上次记录的 lastX 差很远，
-   *     一进入就产生一个巨大的跳变（"根本没法调整"）
-   *
-   * 解决办法：把「暂停 + 重新基准」做对。
-   *   1. 指针离开窗口（pointerleave / pointerout 到外部）→ 立即暂停，
-   *      后续的移动不再产生 delta。
-   *   2. 指针回到窗口（pointerenter）→ 只更新基准点，不产生 delta，
-   *      并再吞掉紧接着的一次移动（浏览器在归位瞬间会补发一次事件）。
-   *   3. 指针滑到边缘 → 不重置到中心（那样必定错位），而是把基准点
-   *      夹在边缘内侧。这样继续往外推不会转，指针滑回来时也只按
-   *      真正回到窗口内的位移继续转，不会突然甩头。
-   *   4. 长时间没有移动（比如指针在窗口外晃）→ 也视为暂停。
-   */
-  let freeLook = false;
-  const EDGE = 4;          // 边缘内缩，几乎到墙才算「出界」
-  const EDGE_FADE = 80;    // 边缘 80px 内开始衰减，避免撞墙硬停
-  let skipDelta = 0;       // 还要吞掉几次移动的差值
-  let paused = true;       // 暂停时不产生任何转动
-
-  function setFreeLook(on) {
-    freeLook = !!on;
-    paused = !freeLook;    // 开启时先暂停，等第一次真实的进入事件
-    skipDelta = 0;
-    document.body.classList.toggle('is-freelook', freeLook);
-    if (freeLook) {
-      // 进入时以当前指针位置重新建立基准，避免拿旧值算出差值
-      lastX = 0; lastY = 0;
-    }
-  }
-
-  function isFreeLook() { return freeLook; }
-
-  // 暂停/恢复转向。
-  // ESC 时调用 pause()：视角立刻冻结、鼠标恢复可见、可以点 HUD。
-  // 再按 ESC 或点击画面调 resume()：以当前指针位置重建基准，继续转。
-  function pause() {
-    paused = true;
-    skipDelta = 0;
-    document.body.classList.add('is-pointer-free');
-  }
-  function resume() {
-    paused = false;
-    skipDelta = 1;
-    document.body.classList.remove('is-pointer-free');
-  }
-  function isPaused() { return paused; }
-
-  // 真正产生转动
-  function applyLook(dx, dy, gain, atten = 1) {
-    if (!enabled || paused) return;
-    if (atten <= 0.001) return;
-    dx *= atten;
-    dy *= atten;
-    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
-    // 单帧超过 400px 的位移一定不是人手，是归位/切窗口造成的，丢掉
-    if (Math.abs(dx) > 400 || Math.abs(dy) > 400) return;
-    look(dx * gain, dy * gain);
-  }
-
-  function onPointerMove(e) {
-    // 1) 原生指针锁定：最理想，movementX/Y 是纯增量，指针不占位置
-    if (document.pointerLockElement === canvas) {
-      look(e.movementX, e.movementY);
-      return;
-    }
-
-    // 2) 免按住模式：虚拟指针锁定
-    if (freeLook) {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-
-      // 指针已经在窗口外（移出浏览器、切到别的窗口）：
-      // 冻结，并持续把基准点拉到"这一侧的内边缘"，
-      // 这样指针回来时不会因为跨度太大而甩头。
-      if (e.clientX <= 1 || e.clientY <= 1 || e.clientX >= w - 2 || e.clientY >= h - 2) {
-        paused = true;
-        lastX = Math.min(Math.max(e.clientX, EDGE), w - EDGE);
-        lastY = Math.min(Math.max(e.clientY, EDGE), h - EDGE);
-        return;
-      }
-
-      // 从冻结里恢复：第一帧只重建基准
-      if (paused) {
-        paused = false;
-        lastX = e.clientX;
-        lastY = e.clientY;
-        return;
-      }
-
-      if (skipDelta > 0) {
-        skipDelta--;
-        lastX = e.clientX;
-        lastY = e.clientY;
-        return;
-      }
-
-      applyLook(e.clientX - lastX, e.clientY - lastY, FREELOOK_GAIN,
-                edgeAttenuation(e.clientX, e.clientY));
-      lastX = e.clientX;
-      lastY = e.clientY;
-      return;
-    }
-
-    // 3) 按住拖拽
-    if (!dragging) return;
-    applyLook(e.clientX - lastX, e.clientY - lastY, DRAG_GAIN);
-    lastX = e.clientX;
-    lastY = e.clientY;
-  }
-
-  /* 虚拟指针锁定。
-   *
-   * 浏览器没有"把光标限制在元素内"的 API（requestPointerLock 在 iframe 里
-   * 被父页的 allow 属性挡住，用不了）。所以只能软实现：
-   *
-   * 每帧检查指针是否接近边缘。一旦进入边缘区，就用 CSS 的
-   * cursor 位置做不到——但可以在指针真的碰到边缘之前，
-   * 主动把"基准点"前移，让 continue 的位移逐渐衰减为 0，
-   * 同时让指针在视觉上停在边缘内侧。
-   *
-   * 更实用的做法：把边缘区做成"减速带"——
-   * 指针进入边缘 80px 内，转动增益线性衰减到 0。
-   * 这样鼠标撞墙时视角自然停住，而不是继续硬转或突然中断；
-   * 用户往回移，增益恢复，无缝续上。
-   */
-  function edgeAttenuation(x, y) {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    const d = Math.min(x, y, w - x, h - y);
-    if (d > EDGE_FADE) return 1;
-    if (d <= 0) return 0;
-    return d / EDGE_FADE;
-  }
-
-  function onPointerUp(e) {
-    dragging = false;
-    canvas.classList.remove('is-dragging');
-    // releasePointerCapture 在指针未捕获时会抛 InvalidStateError；
-    // 合成点击、指针已经离开容器都会触发，必须包住，不然异常会
-    // 冒进帧循环把后面的事件处理全打断。
-    try {
-      if (canvas.hasPointerCapture?.(e.pointerId)) {
-        canvas.releasePointerCapture(e.pointerId);
-      }
-    } catch { /* 指针从未被捕获 */ }
-  }
-
-  // 请求指针锁定。
-  //
-  // 三道浏览器限制，全踩过：
-  //  1. requestPointerLock 必须在「用户手势的同步调用栈」里调用。
-  //     以前在 setTimeout / Promise.then 里重试过——永远不会成功，
-  //     因为那一刻已经没有用户激活状态了。所以这里绝不异步重试。
-  //  2. ESC 退出后有约 1 秒冷却，期间请求会被静默拒绝。处理方式是
-  //     立刻尝试、失败就告诉用户「再点一次」，而不是偷偷排队等。
-  //  3. 有的浏览器返回 Promise，有的返回 undefined，两种都要接住。
-  let lastErrorAt = 0;
-
-  function lock() {
-    if (document.pointerLockElement === canvas) return;
-    let result;
-    try {
-      result = canvas.requestPointerLock?.();
-    } catch (err) {
-      reportLockError(err);
-      return;
-    }
-    if (result && typeof result.then === 'function') {
-      result.catch(reportLockError);
-    }
-  }
-
-  function reportLockError(err) {
-    const now = performance.now();
-    // 同一秒内只报一次，避免连点刷屏
-    if (now - lastErrorAt < 1000) return;
-    lastErrorAt = now;
-    const name = err?.name || '';
-    if (name === 'SecurityError' || /gesture/i.test(String(err?.message || ''))) {
-      console.warn('[pointerlock] 需要用户手势，请再点一次画面');
-    } else {
-      console.warn('[pointerlock] 锁定失败：', err?.message || err);
-    }
-  }
-
-  function unlock() {
-    if (document.pointerLockElement === canvas) document.exitPointerLock?.();
-  }
-
+    keys.add(e.code);
+  };
+  const onKeyUp = (e) => keys.delete(e.code);
+  const onBlur = () => keys.clear();
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
-  canvas.addEventListener('pointerdown', onPointerDown);
-  canvas.addEventListener('pointermove', onPointerMove);
-  canvas.addEventListener('pointerup', onPointerUp);
-  canvas.addEventListener('pointercancel', onPointerUp);
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onUp);
+  joyBase.addEventListener('pointerdown', onJoyDown);
+  window.addEventListener('pointermove', onJoyMove);
+  window.addEventListener('pointerup', onJoyUp);
+  window.addEventListener('pointercancel', onJoyUp);
 
-  let moveOverride = null;
-  // 触屏方向键的状态累加器：setMoveOverride 只反映「某方向刚被按下/松开」，
-  // 多方向同时按住要能叠加（斜走），松开一个不影响其余。
-  const touchMove = { x: 0, z: 0 };
+  /* ---------- 每帧更新 ---------- */
+  new Vector3();
+  function update(dt) {
+    // 输入合成：键盘 + 摇杆
+    if (!enabled) return;
+    let f = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+    let r = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+    f += -joy.y + touchMove.z;
+    r += joy.x + touchMove.x;
+    const mag = Math.hypot(f, r);
+    if (mag > 1) { f /= mag; r /= mag; }
+
+    // 移动方向基准 = 相机方位（SPAWN 恒定）：推上=往屏幕深处走。
+    // 用常量而非相机实时位置——相机在跟球平移，实时反算会漂。
+    const fx = SPAWN_SIN, fz = SPAWN_COS;          // 屏幕上方 = 远离镜头
+    const rx = -fz, rz = fx;                        // 屏幕右方
+    const vx = fx * f + rx * r;
+    const vz = fz * f + rz * r;
+    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? CAMERA.runSpeed : CAMERA.walkSpeed) * 1.05;
+    const tx = vx * speed;
+    const tz = vz * speed;
+
+    const blend = 1 - Math.exp(-dt * 12);
+    velocity.x = MathUtils.lerp(velocity.x, tx, blend);
+    velocity.z = MathUtils.lerp(velocity.z, tz, blend);
+    moveAxis('x', velocity.x * dt);
+    moveAxis('z', velocity.z * dt);
+
+    // 移动时化身面朝移动方向（只影响模型，不影响相机）
+    const sp = Math.hypot(velocity.x, velocity.z);
+    if (sp > 0.4) {
+      Math.atan2(-velocity.x, -velocity.z);
+    }
+
+    // 化身小球呼吸起伏
+    body.position.y = 0.9 + Math.sin(performance.now() * 0.002) * 0.03;
+
+    // 相机：化身 + 球坐标偏移，带平滑
+    // 第三人称跟随（主人拍板）：镜头绑在球身后固定视角——
+    // 始终从「出生朝向」的同一方位看球，球走到哪镜头跟到哪，
+    // 但视角本身不转（就像一个摄影机架在球头上方跟着平移）。
+    // 移动方向也恒定：推上=远离镜头，推下=走近，所见即所得。
+    {
+      const cy = Math.cos(orbitPitch), sy = Math.sin(orbitPitch);
+      camPos.set(
+        position.x + SPAWN_SIN * cy * camDistance,
+        1.2 + sy * camDistance,
+        position.z + SPAWN_COS * cy * camDistance,
+      );
+      camera.position.lerp(camPos, 1 - Math.exp(-dt * 10));
+      lookTarget.set(position.x, 1.0, position.z);
+      camera.lookAt(lookTarget);
+    }
+
+    ringMat.opacity = 0.28 + 0.14 * Math.sin(performance.now() * 0.003);
+  }
+
   return {
-    position,
-    camera,
-    lock,
-    unlock,
-    setEnabled(value) { enabled = value; if (!enabled) keys.clear(); },
-    setFreeLook,
-    isFreeLook,
-    pause,
-    resume,
-    isPaused,
-    setMoveOverride(dir, active) {
-      const delta = active ? 1 : -1;
-      if (dir === 'forward') touchMove.z += delta;
-      else if (dir === 'back') touchMove.z -= delta;
-      else if (dir === 'right') touchMove.x += delta;
-      else if (dir === 'left') touchMove.x -= delta;
-      touchMove.x = Math.max(-1, Math.min(1, touchMove.x));
-      touchMove.z = Math.max(-1, Math.min(1, touchMove.z));
-      moveOverride = { x: touchMove.x, z: touchMove.z };
-    },
-    // 统一以相机欧拉角为准：reset 传进来的 y 直接就是 euler.y，
-    // 场景契约里的「0 = 看向 +Z」在创建控制器时已经换算过一次（见构造函数）。
-    reset(p, y) {
-      position.set(...p);
-      euler.set(0, Number.isFinite(y) ? y : euler.y, 0, 'YXZ');
-      camera.position.copy(position);
-      camera.quaternion.setFromEuler(euler);
+    group,
+    camera,   // 导览/对比的 reset 需要读 camera.rotation.y
+    position,          // 化身世界坐标（y=0 平面）——听者与音频系统用这个
+    update,
+    setEnabled(v) { enabled = v; if (!v) keys.clear(); },
+    // 兼容旧接口：main.js 的导览 reset 用它
+    reset(p, _y) {
+      position.set(p[0], 0, p[2]);
       velocity.set(0, 0, 0);
+      touchMove.x = 0; touchMove.z = 0;
+      joy.active = false; joy.x = 0; joy.y = 0;
+      joyBase.classList.remove('is-active');
     },
-    update(dt) {
-      if (!enabled) return;
-      const forward = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0) + (moveOverride?.z || 0);
-      const strafe = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) + (moveOverride?.x || 0);
-      const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? CAMERA.runSpeed : CAMERA.walkSpeed;
-      const length = Math.hypot(forward, strafe) || 1;
-      const sin = Math.sin(euler.y), cos = Math.cos(euler.y);
-      const targetX = (-sin * forward + cos * strafe) / length * speed;
-      const targetZ = (-cos * forward - sin * strafe) / length * speed;
-      const blend = 1 - Math.exp(-dt * 13);
-      velocity.x = MathUtils.lerp(velocity.x, targetX, blend);
-      velocity.z = MathUtils.lerp(velocity.z, targetZ, blend);
-      moveAxis('x', velocity.x * dt);
-      moveAxis('z', velocity.z * dt);
-      position.y = spawn[1];
-      camera.position.copy(position);
+    setMoveOverride(dir, active) {
+      if (dir === 'forward') touchMove.z = active ? 1 : (touchMove.z > 0 ? 0 : touchMove.z);
+      else if (dir === 'back') touchMove.z = active ? -1 : (touchMove.z < 0 ? 0 : touchMove.z);
+      else if (dir === 'right') touchMove.x = active ? 1 : (touchMove.x > 0 ? 0 : touchMove.x);
+      else if (dir === 'left') touchMove.x = active ? -1 : (touchMove.x < 0 ? 0 : touchMove.x);
     },
+    inspect() { return { enabled, position: position.toArray(), keys: [...keys], touchMove: { ...touchMove } }; },
+    lock() {},
+    unlock() {},
+    pause() {},
+    resume() {},
+    isFreeLook: () => true,
+    isPaused: () => false,
     dispose() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
-      canvas.removeEventListener('pointerdown', onPointerDown);
-      canvas.removeEventListener('pointermove', onPointerMove);
-      canvas.removeEventListener('pointerup', onPointerUp);
-      canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('pointerdown', onDown);
+      canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onUp);
+      joyBase.removeEventListener('pointerdown', onJoyDown);
+      window.removeEventListener('pointermove', onJoyMove);
+      window.removeEventListener('pointerup', onJoyUp);
+      window.removeEventListener('pointercancel', onJoyUp);
+      joyBase.remove();
     },
   };
 }
@@ -41171,6 +41465,15 @@ const PRESETS = {
     intensity: 0.55,
     backgroundBlurriness: 1,
   },
+  // 录音棚：几乎无环境反射。吸音材料把所有方向的反弹都吃掉，
+  // 只留极低强度的深蓝灰，让「不反光」本身成为这个空间的特征。
+  'studio-night': {
+    sky: 0x2c2c38,
+    horizon: 0x24242e,
+    ground: 0x16161c,
+    intensity: 0.30,
+    backgroundBlurriness: 1,
+  },
   neutral: {
     sky: 0xb8c4d8,
     horizon: 0xc8ccd4,
@@ -41414,6 +41717,10 @@ function createRenderer(canvas, scene, camera) {
         light.target.position.set(...cfg.target);
         light.target.updateMatrixWorld();
       }
+      if (cfg.shadow) {
+        Object.assign(light.shadow.camera, cfg.shadow);
+        light.shadow.camera.updateProjectionMatrix();
+      }
     };
     setDir(key, preset.key);
     setDir(winL, preset.rim);
@@ -41440,6 +41747,11 @@ function createRenderer(canvas, scene, camera) {
       env.bindTo(scene, envMap, preset.envIntensity ?? 1);
     }
     if (preset.exposure != null) renderer.toneMappingExposure = preset.exposure;
+    // 调色：场景可用 vignette/saturation/contrast 覆盖默认值
+    gradePass.enabled = true;
+    gradePass.uniforms.uVignette.value = preset.vignette ?? 0.28;
+    gradePass.uniforms.uSaturation.value = preset.saturation ?? 1.06;
+    gradePass.uniforms.uContrast.value = preset.contrast ?? 1.03;
     // 每个场景自己声明要不要 bloom（默认开，省得改两处）
     setBloomEnabled(preset.bloom !== false);
   }
@@ -41495,6 +41807,41 @@ function createRenderer(canvas, scene, camera) {
   // 结果 artifact 页面比 dev 亮了 33%、亮部像素多 11 倍。
   const outputPass = new OutputPass();
   composer.addPass(outputPass);
+
+  // 暗角 + 饱和度调色 pass（链尾，OutputPass 之后——它在 sRGB 空间工作，
+  // 拿最终画面做边缘压暗和饱和度微调，不参与 HDR/tone mapping）。
+  // 只有两个 uniform 在运行时被改：uVignette（各场景灯光预设可给
+  // vignette 字段覆盖默认值）、uSaturation。夜景压暗角、白日放开。
+  const gradePass = new ShaderPass({
+    uniforms: {
+      tDiffuse: { value: null },
+      uVignette: { value: 0.28 },
+      uSaturation: { value: 1.06 },
+      uContrast: { value: 1.03 },
+    },
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */`
+      varying vec2 vUv;
+      uniform sampler2D tDiffuse;
+      uniform float uVignette, uSaturation, uContrast;
+      void main(){
+        vec4 c = texture2D(tDiffuse, vUv);
+        // 饱和度：从亮度重心外推
+        float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+        c.rgb = mix(vec3(luma), c.rgb, uSaturation);
+        // 对比度围绕中灰
+        c.rgb = (c.rgb - 0.5) * uContrast + 0.5;
+        // 暗角：椭圆径向衰减，中心 1.0 不动，边缘最多压到 (1-uVignette)
+        vec2 d = vUv - 0.5;
+        float vig = 1.0 - uVignette * smoothstep(0.35, 0.95, dot(d, d) * 2.4);
+        c.rgb *= vig;
+        gl_FragColor = c;
+      }`,
+  });
+  composer.addPass(gradePass);
+  gradePass.enabled = false;   // 纯渲染开销极小，但 intro 前无需开启
 
   let bloom = null;
   function setBloomEnabled(on) {
@@ -42022,10 +42369,13 @@ function pbrMaterial(kind, opts = {}) {
     emissive = null,
     emissiveIntensity = 1,
     color = 0xffffff,
-    physical = needsPhysical(base),
+    physical = needsPhysical(base, opts),
     side = FrontSide,
     transparent = false,
     opacity = 1,
+    clearcoat,
+    clearcoatRoughness,
+    transmission,
     ...rest
   } = opts;
 
@@ -42071,8 +42421,9 @@ function pbrMaterial(kind, opts = {}) {
   return m;
 }
 
-function needsPhysical(base) {
-  return base.clearcoat != null || base.transmission != null;
+function needsPhysical(base, opts) {
+  return base.clearcoat != null || base.transmission != null
+    || opts.clearcoat != null || opts.clearcoatRoughness != null || opts.transmission != null;
 }
 
 /* 自发光面（灯、彩窗、出口标识）。
@@ -44108,6 +44459,10 @@ function buildTunnel() {
   // 两端封墙的碰撞，但不封住通路（走廊尽头能走到开口处）
   addBox(-HALF_W, HALF_W, Z_FAR - 1.2, Z_FAR - 0.1);
   addBox(-HALF_W, HALF_W, Z_NEAR + 0.1, Z_NEAR + 1.2);
+  // 两侧拱壳轴向碰撞兜底：原来只挡下半墙（SPRING_Y 以下的 x=±HALF_W），
+  // 玩家沿对角线走向角落时能从拱壳方向绕出。整个断面全部封住。
+  addBox(-HALF_W - 0.6, -HALF_W, Z_FAR - 1, Z_NEAR + 1);
+  addBox(HALF_W, HALF_W + 0.6, Z_FAR - 1, Z_NEAR + 1);
 
   /* ---------- 悬挂标牌 ---------- */
   // 一块印着出口方向的牌子，中段和入口各一块
@@ -44195,14 +44550,14 @@ function buildTunnel() {
     background: 0x241f38,
     // 雾很淡：隧道里真正的纵深感来自「灯具向远处收缩成一条线」，
     // 不来自雾。雾给浓了会把 46 米压成一片灰，所有拱架和瓷砖都糊掉。
-    fog: { color: 0x2e2946, density: 0.0058 },
-    ambient: { sky: 0xd2e2f8, ground: 0x5e5880, intensity: 2.50 },
-    key: { color: 0xeefcfb, intensity: 1.36, position: [0, APEX_Y - 0.6, 6], target: [0, 0, -4] },
+    fog: { color: 0x34303e, density: 0.0058 },
+    ambient: { sky: 0xe2e4e0, ground: 0x6a5f72, intensity: 2.30 },
+    key: { color: 0xf6f4ec, intensity: 1.42, position: [0, APEX_Y - 0.6, 6], target: [0, 0, -4] },
     rim: { color: 0xffd8ac, intensity: 0.76, position: [0, 3.4, Z_FAR + 0.4], target: [0, 1.2, 0] },
-    bounce: { color: 0x8fb0cc, intensity: 0.38, position: [2.6, 0.4, 10], target: [0, 1, 3] },
+    bounce: { color: 0xa8a8b4, intensity: 0.34, position: [2.6, 0.4, 10], target: [0, 1, 3] },
     // 主光是纵向的（沿隧道轴），横向补光压到 0.1 线以下，
     // 不然两侧墙的亮度梯度会和主光方向打架
-    winR: { color: 0xd8e8fa, intensity: 0.10 },
+    winR: { color: 0xe8e4dc, intensity: 0.10 },
   };
 
   return { group, colliders: collider.list, zones, spawn, yaw, shafts, update, lighting };
@@ -44241,9 +44596,9 @@ function buildTunnel() {
    瓷砖的釉面高光 vs 洁具的哑光 vs 金属件的镜面。
    ============================================================ */
 
-const W$1 = 1.8;      // 宽（x）
-const H$1 = 2.3;      // 高（y）
-const D$1 = 2.2;      // 深（z）
+const W$2 = 1.8;      // 宽（x）
+const H$3 = 2.3;      // 高（y）
+const D$2 = 2.2;      // 深（z）
 
 const BATH = {
   ceiling: 0xe8eef0,
@@ -44377,15 +44732,15 @@ function buildBathroom() {
   /* ---------- 贴图 ---------- */
   const tileTex = makeBathTileTexture(512, 96);
   const wallTile = tileTex.clone();
-  wallTile.repeat.set(W$1 / 0.96, H$1 / 0.96);   // 一张图 = 0.96m（8 块 12cm 砖）
+  wallTile.repeat.set(W$2 / 0.96, H$3 / 0.96);   // 一张图 = 0.96m（8 块 12cm 砖）
   wallTile.needsUpdate = true;
 
   const sideTile = tileTex.clone();
-  sideTile.repeat.set(D$1 / 0.96, H$1 / 0.96);
+  sideTile.repeat.set(D$2 / 0.96, H$3 / 0.96);
   sideTile.needsUpdate = true;
 
   const floorTex = makeBathFloorTexture(512);
-  floorTex.repeat.set(W$1 / 1.2, D$1 / 1.2);     // 一张图 = 1.2m（4 块 30cm 砖）
+  floorTex.repeat.set(W$2 / 1.2, D$2 / 1.2);     // 一张图 = 1.2m（4 块 30cm 砖）
   floorTex.needsUpdate = true;
 
   const porcelainTex = makePorcelainTexture(256);
@@ -44445,40 +44800,42 @@ function buildBathroom() {
 
   /* ---------- 房间外壳 ---------- */
   // 地面
-  const floor = new Mesh(new PlaneGeometry(W$1, D$1), mFloor);
+  const floor = new Mesh(new PlaneGeometry(W$2, D$2), mFloor);
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(0, 0, 0);
   floor.receiveShadow = true;
   group.add(floor);
 
   // 天花
-  const ceil = new Mesh(new PlaneGeometry(W$1, D$1), mCeiling);
+  const ceil = new Mesh(new PlaneGeometry(W$2, D$2), mCeiling);
   ceil.rotation.x = Math.PI / 2;
-  ceil.position.set(0, H$1, 0);
+  ceil.position.set(0, H$3, 0);
   group.add(ceil);
 
   // 后墙（z = -D/2）与两侧墙
-  const back = new Mesh(new PlaneGeometry(W$1, H$1), mWallTile);
-  back.position.set(0, H$1 / 2, -D$1 / 2);
+  const back = new Mesh(new PlaneGeometry(W$2, H$3), mWallTile);
+  back.position.set(0, H$3 / 2, -D$2 / 2);
   back.receiveShadow = true;
   group.add(back);
+  // 后墙碰撞：原来只有两侧和前墙，后墙是空的，玩家能直接走出地图
+  addBox(-W$2 / 2 - 0.5, W$2 / 2 + 0.5, -D$2 / 2 - 0.5, -D$2 / 2);
 
   for (const side of [-1, 1]) {
-    const w = new Mesh(new PlaneGeometry(D$1, H$1), mSideTile);
+    const w = new Mesh(new PlaneGeometry(D$2, H$3), mSideTile);
     w.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
-    w.position.set(side * W$1 / 2, H$1 / 2, 0);
+    w.position.set(side * W$2 / 2, H$3 / 2, 0);
     w.receiveShadow = true;
     group.add(w);
-    addBox(side < 0 ? -W$1 / 2 - 0.5 : W$1 / 2, side < 0 ? -W$1 / 2 : W$1 / 2 + 0.5, -D$1 / 2 - 0.5, D$1 / 2 + 0.5);
+    addBox(side < 0 ? -W$2 / 2 - 0.5 : W$2 / 2, side < 0 ? -W$2 / 2 : W$2 / 2 + 0.5, -D$2 / 2 - 0.5, D$2 / 2 + 0.5);
   }
 
   // 前墙（进门那面，z = +D/2）——木门 + 一块乳胶漆
-  const front = new Mesh(new PlaneGeometry(W$1, H$1), mCeiling);
+  const front = new Mesh(new PlaneGeometry(W$2, H$3), mCeiling);
   front.rotation.y = Math.PI;
-  front.position.set(0, H$1 / 2, D$1 / 2);
+  front.position.set(0, H$3 / 2, D$2 / 2);
   front.receiveShadow = true;
   group.add(front);
-  addBox(-W$1 / 2 - 0.5, W$1 / 2 + 0.5, D$1 / 2, D$1 / 2 + 0.5);
+  addBox(-W$2 / 2 - 0.5, W$2 / 2 + 0.5, D$2 / 2, D$2 / 2 + 0.5);
 
   // 门：木色，带门框与把手
   const doorW = 0.72, doorH = 1.96;
@@ -44486,17 +44843,17 @@ function buildBathroom() {
     new BoxGeometry(doorW + 0.09, doorH + 0.06, 0.03),
     mDark,
   );
-  doorFrame.position.set(-0.3, doorH / 2 + 0.03, D$1 / 2 - 0.015);
+  doorFrame.position.set(-0.3, doorH / 2 + 0.03, D$2 / 2 - 0.015);
   group.add(doorFrame);
   const door = new Mesh(new BoxGeometry(doorW, doorH, 0.04), mWood);
-  door.position.set(-0.3, doorH / 2, D$1 / 2 - 0.035);
+  door.position.set(-0.3, doorH / 2, D$2 / 2 - 0.035);
   group.add(door);
   // 门上的一道竖线：门框与门板的缝
   const doorSeam = new Mesh(new BoxGeometry(0.006, doorH * 0.9, 0.005), mDark);
-  doorSeam.position.set(-0.3 + doorW * 0.30, doorH / 2, D$1 / 2 - 0.058);
+  doorSeam.position.set(-0.3 + doorW * 0.30, doorH / 2, D$2 / 2 - 0.058);
   group.add(doorSeam);
   const handle = new Mesh(new SphereGeometry(0.028, 12, 10), mChrome);
-  handle.position.set(-0.3 - doorW / 2 + 0.09, 1.00, D$1 / 2 - 0.075);
+  handle.position.set(-0.3 - doorW / 2 + 0.09, 1.00, D$2 / 2 - 0.075);
   group.add(handle);
 
   /* ---------- 浴缸（靠后墙，横贯整个宽度） ---------- */
@@ -44505,7 +44862,7 @@ function buildBathroom() {
   const TUB_W = 1.52;
   const TUB_D = 0.74;
   const TUB_H = 0.56;
-  const tubZ = -D$1 / 2 + TUB_D / 2 + 0.02;
+  const tubZ = -D$2 / 2 + TUB_D / 2 + 0.02;
 
   // 外壳
   const tubBody = new Mesh(
@@ -44542,12 +44899,12 @@ function buildBathroom() {
   waterSurface.renderOrder = 2;
   group.add(waterSurface);
 
-  addBox(-TUB_W / 2, TUB_W / 2, -D$1 / 2 - 0.2, -D$1 / 2 + TUB_D + 0.06);
+  addBox(-TUB_W / 2, TUB_W / 2, -D$2 / 2 - 0.2, -D$2 / 2 + TUB_D + 0.06);
 
   /* ---------- 浴帘（拉半边，给「有人住」的感觉） ---------- */
   const rodY = 1.92;
   const rod = new Mesh(
-    new CylinderGeometry(0.014, 0.014, W$1 - 0.06, 10),
+    new CylinderGeometry(0.014, 0.014, W$2 - 0.06, 10),
     mChrome,
   );
   rod.rotation.z = Math.PI / 2;
@@ -44569,7 +44926,7 @@ function buildBathroom() {
     curtainGeo.computeVertexNormals();
   }
   const curtain = new Mesh(curtainGeo, mCurtain);
-  curtain.position.set(-W$1 / 2 + curtainW / 2 + 0.04, rodY - curtainH / 2 - 0.02,
+  curtain.position.set(-W$2 / 2 + curtainW / 2 + 0.04, rodY - curtainH / 2 - 0.02,
     tubZ + TUB_D / 2 + 0.10);
   curtain.castShadow = true;
   group.add(curtain);
@@ -44578,7 +44935,7 @@ function buildBathroom() {
   const vanityW = 0.62;
   const vanityD = 0.44;
   const vanityH = 0.78;
-  const vanityX = -W$1 / 2 + vanityD / 2 + 0.02;
+  const vanityX = -W$2 / 2 + vanityD / 2 + 0.02;
   const vanityZ = 0.30;
 
   // 柜体
@@ -44634,7 +44991,7 @@ function buildBathroom() {
   tapHandle.position.set(vanityX - 0.02, vanityH + 0.175, vanityZ);
   group.add(tapHandle);
 
-  addBox(-W$1 / 2 - 0.2, -W$1 / 2 + vanityD + 0.06, vanityZ - vanityW / 2 - 0.06, vanityZ + vanityW / 2 + 0.06);
+  addBox(-W$2 / 2 - 0.2, -W$2 / 2 + vanityD + 0.06, vanityZ - vanityW / 2 - 0.06, vanityZ + vanityW / 2 + 0.06);
 
   /* ---------- 镜子（洗面台上方） ---------- */
   const mirrorW = vanityW * 0.92;
@@ -44643,14 +45000,14 @@ function buildBathroom() {
     new BoxGeometry(0.03, mirrorH + 0.05, mirrorW + 0.05),
     mPorcelainDull,
   );
-  mirrorFrame.position.set(-W$1 / 2 + 0.015, 1.52, vanityZ);
+  mirrorFrame.position.set(-W$2 / 2 + 0.015, 1.52, vanityZ);
   group.add(mirrorFrame);
   const mirror = new Mesh(
     new PlaneGeometry(mirrorW, mirrorH),
     mMirror,
   );
   mirror.rotation.y = Math.PI / 2;
-  mirror.position.set(-W$1 / 2 + 0.032, 1.52, vanityZ);
+  mirror.position.set(-W$2 / 2 + 0.032, 1.52, vanityZ);
   group.add(mirror);
 
   /* ---------- 镜前灯 ---------- */
@@ -44661,13 +45018,13 @@ function buildBathroom() {
     new BoxGeometry(0.06, 0.05, mirrorW * 0.86),
     mChrome,
   );
-  lampBar.position.set(-W$1 / 2 + 0.05, lampY, vanityZ);
+  lampBar.position.set(-W$2 / 2 + 0.05, lampY, vanityZ);
   group.add(lampBar);
   const lampTube = new Mesh(
     new BoxGeometry(0.035, 0.035, mirrorW * 0.78),
     mLampGlow,
   );
-  lampTube.position.set(-W$1 / 2 + 0.075, lampY - 0.02, vanityZ);
+  lampTube.position.set(-W$2 / 2 + 0.075, lampY - 0.02, vanityZ);
   lampTube.userData.noOutline = true;
   group.add(lampTube);
 
@@ -44677,7 +45034,7 @@ function buildBathroom() {
     glowMat(0xfff4e0, 0.35),
   );
   shade.rotation.y = Math.PI / 2;
-  shade.position.set(-W$1 / 2 + 0.045, lampY + 0.02, vanityZ);
+  shade.position.set(-W$2 / 2 + 0.045, lampY + 0.02, vanityZ);
   shade.userData.noOutline = true;
   group.add(shade);
 
@@ -44686,7 +45043,7 @@ function buildBathroom() {
     new CylinderGeometry(0.14, 0.16, 0.06, 20),
     mLampGlow,
   );
-  ceilLamp.position.set(0, H$1 - 0.05, -0.1);
+  ceilLamp.position.set(0, H$3 - 0.05, -0.1);
   ceilLamp.userData.noOutline = true;
   group.add(ceilLamp);
   const ceilRing = new Mesh(
@@ -44694,7 +45051,7 @@ function buildBathroom() {
     mChrome,
   );
   ceilRing.rotation.x = Math.PI / 2;
-  ceilRing.position.set(0, H$1 - 0.05, -0.1);
+  ceilRing.position.set(0, H$3 - 0.05, -0.1);
   group.add(ceilRing);
 
   /* ---------- 小物件：让空间有「住人」的痕迹 ---------- */
@@ -44704,14 +45061,14 @@ function buildBathroom() {
     mChrome,
   );
   towelBar.rotation.x = Math.PI / 2;
-  towelBar.position.set(W$1 / 2 - 0.06, 1.28, 0.15);
+  towelBar.position.set(W$2 / 2 - 0.06, 1.28, 0.15);
   group.add(towelBar);
   for (const dz of [-0.2, 0.20]) {
     const bracket = new Mesh(
       new BoxGeometry(0.05, 0.02, 0.02),
       mChrome,
     );
-    bracket.position.set(W$1 / 2 - 0.035, 1.28, 0.15 + dz);
+    bracket.position.set(W$2 / 2 - 0.035, 1.28, 0.15 + dz);
     group.add(bracket);
   }
   // 毛巾：一条带褶皱的布，垂在杆上
@@ -44729,7 +45086,7 @@ function buildBathroom() {
     color: 0xdce8ec, roughness: 0.90, side: DoubleSide,
   }));
   towel.rotation.y = -Math.PI / 2;
-  towel.position.set(W$1 / 2 - 0.09, 1.14, 0.05);
+  towel.position.set(W$2 / 2 - 0.09, 1.14, 0.05);
   group.add(towel);
 
   // 洗发水瓶（浴缸沿上），两个不同高度
@@ -44737,14 +45094,14 @@ function buildBathroom() {
   const b1 = new Mesh(bottleGeo, pbrMaterial(MAT.PLASTER, {
     color: 0xd8e0e8, roughness: 0.35,
   }));
-  b1.position.set(W$1 / 2 - 0.22, TUB_H + 0.12, tubZ + TUB_D / 2 - 0.20);
+  b1.position.set(W$2 / 2 - 0.22, TUB_H + 0.12, tubZ + TUB_D / 2 - 0.20);
   b1.castShadow = true;
   group.add(b1);
   const b2 = new Mesh(
     new CylinderGeometry(0.030, 0.028, 0.15, 12),
     pbrMaterial(MAT.PLASTER, { color: 0xc8b8a0, roughness: 0.40 }),
   );
-  b2.position.set(W$1 / 2 - 0.34, TUB_H + 0.10, tubZ + TUB_D / 2 - 0.22);
+  b2.position.set(W$2 / 2 - 0.34, TUB_H + 0.10, tubZ + TUB_D / 2 - 0.22);
   b2.castShadow = true;
   group.add(b2);
 
@@ -44770,8 +45127,8 @@ function buildBathroom() {
   });
   for (const [x, z, ry] of [
     // 2.5cm 离墙（audit §1.2 的 2cm 线）：贴太近几米外就会和墙 z-fight
-    [-W$1 / 2 + 0.025, -D$1 / 2 + 0.42, Math.PI / 2],
-    [W$1 / 2 - 0.025, -D$1 / 2 + 0.42, -Math.PI / 2],
+    [-W$2 / 2 + 0.025, -D$2 / 2 + 0.42, Math.PI / 2],
+    [W$2 / 2 - 0.025, -D$2 / 2 + 0.42, -Math.PI / 2],
   ]) {
     const s = new Mesh(stainGeo, stainMat);
     s.rotation.y = ry;
@@ -44825,22 +45182,23 @@ function buildBathroom() {
   // （用 .target 定位），distance/decay 会被静默忽略。
   // 小空间靠「方向 + 强度 + 环境光」三层来搭，不靠点光源衰减。
   const lighting = {
+    vignette: 0.36,
     env: 'bathroom-night',
     envIntensity: 0.55,
     exposure: 1.12,
     background: 0x1e2428,
     // 小空间的环境光不能给满：四面墙都是近距表面，ambient 一高
     // 整个盒子均匀发白。压到 0.9，让 key 的方向感立起来。
-    ambient: { sky: 0xd8e4ea, ground: 0x8a9aa4, intensity: 0.90 },
+    ambient: { sky: 0xc8d8e2, ground: 0x6e7c86, intensity: 0.62 },
     // 主光：天花灯，从正上方稍偏后打下来
     key: {
-      color: 0xfff4e0, intensity: 1.35,
-      position: [0.1, H$1 + 0.5, -0.4], target: [0, 0.3, 0.2],
+      color: 0xfff4e0, intensity: 1.55,
+      position: [0.1, H$3 + 0.5, -0.4], target: [0, 0.3, 0.2],
     },
     // 镜前灯：从左后上方斜下来，给瓷砖一层釉面高光
     rim: {
       color: 0xfff0d8, intensity: 0.70,
-      position: [-W$1 / 2 - 0.4, 2.15, 0.30], target: [0.3, 0.8, -0.2],
+      position: [-W$2 / 2 - 0.4, 2.15, 0.30], target: [0.3, 0.8, -0.2],
     },
     // 地面反射：从下方极弱地补一层，避免浴缸底面全黑
     bounce: {
@@ -44897,9 +45255,9 @@ function buildBathroom() {
    小空间的真实感来自「近看有东西」，不是「远看有气势」。
    ============================================================ */
 
-const W = 3.6;
-const H = 2.4;
-const D = 4.0;
+const W$1 = 3.6;
+const H$2 = 2.4;
+const D$1 = 4.0;
 
 const RM = {
   ceiling: 0xeceef0,
@@ -45107,15 +45465,15 @@ function buildBedroom() {
 
   /* ---------- 贴图 ---------- */
   const floorTex = makeFloorTexture(1024);
-  floorTex.repeat.set(W / 2.4, D / 2.4);      // 一张图 = 2.4m
+  floorTex.repeat.set(W$1 / 2.4, D$1 / 2.4);      // 一张图 = 2.4m
   floorTex.needsUpdate = true;
 
   const wallTex = makeWallTexture(512);
   const wallBack = wallTex.clone();
-  wallBack.repeat.set(W / 2.4, H / 2.4);
+  wallBack.repeat.set(W$1 / 2.4, H$2 / 2.4);
   wallBack.needsUpdate = true;
   const wallSide = wallTex.clone();
-  wallSide.repeat.set(D / 2.4, H / 2.4);
+  wallSide.repeat.set(D$1 / 2.4, H$2 / 2.4);
   wallSide.needsUpdate = true;
 
   const fabricTex = makeFabricTexture(512);
@@ -45168,30 +45526,32 @@ function buildBedroom() {
   });
 
   /* ---------- 房间外壳 ---------- */
-  const floor = new Mesh(new PlaneGeometry(W, D), mFloor);
+  const floor = new Mesh(new PlaneGeometry(W$1, D$1), mFloor);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   group.add(floor);
 
-  const ceil = new Mesh(new PlaneGeometry(W, D), mCeiling);
+  const ceil = new Mesh(new PlaneGeometry(W$1, D$1), mCeiling);
   ceil.rotation.x = Math.PI / 2;
-  ceil.position.set(0, H, 0);
+  ceil.position.set(0, H$2, 0);
   group.add(ceil);
 
   // 后墙（床靠着）
-  const back = new Mesh(new PlaneGeometry(W, H), mWallBack);
-  back.position.set(0, H / 2, -D / 2);
+  const back = new Mesh(new PlaneGeometry(W$1, H$2), mWallBack);
+  back.position.set(0, H$2 / 2, -D$1 / 2);
   back.receiveShadow = true;
   group.add(back);
+  // 后墙碰撞：原来漏了，玩家能穿过后墙走出地图
+  addBox(-W$1 / 2 - 0.5, W$1 / 2 + 0.5, -D$1 / 2 - 0.5, -D$1 / 2);
 
   // 两侧墙
   for (const side of [-1, 1]) {
-    const w = new Mesh(new PlaneGeometry(D, H), mWallSide);
+    const w = new Mesh(new PlaneGeometry(D$1, H$2), mWallSide);
     w.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
-    w.position.set(side * W / 2, H / 2, 0);
+    w.position.set(side * W$1 / 2, H$2 / 2, 0);
     w.receiveShadow = true;
     group.add(w);
-    addBox(side < 0 ? -W / 2 - 0.5 : W / 2, side < 0 ? -W / 2 : W / 2 + 0.5, -D / 2 - 0.5, D / 2 + 0.5);
+    addBox(side < 0 ? -W$1 / 2 - 0.5 : W$1 / 2, side < 0 ? -W$1 / 2 : W$1 / 2 + 0.5, -D$1 / 2 - 0.5, D$1 / 2 + 0.5);
   }
 
   /* ---------- 前墙（窗） ---------- */
@@ -45204,13 +45564,13 @@ function buildBedroom() {
   // 前墙用四块拼出窗洞，而不是用带洞的 Shape：
   // Shape + ShapeGeometry 在 PBR 下法线容易出问题，
   // 四块矩形简单可靠，UV 也好控。
-  const fz = D / 2;
+  const fz = D$1 / 2;
   const segs = [
     // [x0, x1, y0, y1]
-    [-W / 2, winCX - winW / 2, 0, H],                    // 左
-    [winCX + winW / 2, W / 2, 0, H],                     // 右
+    [-W$1 / 2, winCX - winW / 2, 0, H$2],                    // 左
+    [winCX + winW / 2, W$1 / 2, 0, H$2],                     // 右
     [winCX - winW / 2, winCX + winW / 2, 0, winCY - winH / 2],       // 下
-    [winCX - winW / 2, winCX + winW / 2, winCY + winH / 2, H],       // 上
+    [winCX - winW / 2, winCX + winW / 2, winCY + winH / 2, H$2],       // 上
   ];
   for (const [x0, x1, y0, y1] of segs) {
     const w = x1 - x0;
@@ -45222,7 +45582,7 @@ function buildBedroom() {
     m.receiveShadow = true;
     group.add(m);
   }
-  addBox(-W / 2 - 0.5, W / 2 + 0.5, D / 2, D / 2 + 0.5);
+  addBox(-W$1 / 2 - 0.5, W$1 / 2 + 0.5, D$1 / 2, D$1 / 2 + 0.5);
 
   // 窗外的夜景：一块贴在窗洞后方的画。
   // 放在 z = D/2 + 0.6 的位置，给窗框一点进深，
@@ -45300,8 +45660,8 @@ function buildBedroom() {
   const BED_W = 1.00;
   const BED_L = 1.95;
   const BED_H = 0.36;
-  const bedX = W / 2 - BED_W / 2 - 0.30;      // 靠右墙
-  const bedZ = -D / 2 + BED_L / 2 + 0.10;      // 靠后墙
+  const bedX = W$1 / 2 - BED_W / 2 - 0.30;      // 靠右墙
+  const bedZ = -D$1 / 2 + BED_L / 2 + 0.10;      // 靠后墙
 
   // 床架
   const bedFrame = new Mesh(
@@ -45365,8 +45725,8 @@ function buildBedroom() {
   const nsW = 0.40;
   const nsH = 0.50;
   const nsD = 0.36;
-  const nsX = W / 2 - nsW / 2 - 0.10;
-  const nsZ = -D / 2 + 0.28;
+  const nsX = W$1 / 2 - nsW / 2 - 0.10;
+  const nsZ = -D$1 / 2 + 0.28;
 
   const nightstand = new Mesh(
     new BoxGeometry(nsW, nsH, nsD),
@@ -45422,7 +45782,7 @@ function buildBedroom() {
   const deskW = 1.10;
   const deskD = 0.52;
   const deskH = 0.72;
-  const deskX = -W / 2 + deskD / 2 + 0.06;
+  const deskX = -W$1 / 2 + deskD / 2 + 0.06;
   const deskZ = 0.55;
 
   const deskTop = new Mesh(
@@ -45540,7 +45900,7 @@ function buildBedroom() {
     },
   ];
 
-  const spawn = [0.30, 1.55, D / 2 - 0.55];
+  const spawn = [0.30, 1.55, D$1 / 2 - 0.55];
   const yaw = Math.PI;   // 面向 -Z，也就是朝向床
 
   /* ---------- 动效 ---------- */
@@ -45568,13 +45928,13 @@ function buildBedroom() {
     // 主光：窗外来的冷光，从前方斜下来
     key: {
       color: 0xa8c8e8, intensity: 1.10,
-      position: [winCX - 0.6, 2.6, D / 2 + 1.4], target: [-0.4, 0.6, -1.2],
+      position: [winCX - 0.6, 2.6, D$1 / 2 + 1.4], target: [-0.4, 0.6, -1.2],
     },
     // 第二光：床头灯方向。虽然实际是点光，但用方向光近似整体色偏，
     // 位置放在台灯那一侧，让床和右墙有暖色。
     rim: {
       color: 0xffd8a0, intensity: 0.95,
-      position: [W / 2 - 0.30, 1.30, -D / 2 + 0.28], target: [0.2, 0.5, 0.5],
+      position: [W$1 / 2 - 0.30, 1.30, -D$1 / 2 + 0.28], target: [0.2, 0.5, 0.5],
     },
     // 地面反弹：木地板的暖色
     bounce: {
@@ -45597,272 +45957,1347 @@ function buildBedroom() {
   };
 }
 
-/* 音效空间 · 音频引擎（Web Audio，不依赖 three.js）
- *
- * 信号链路：
- *   sourceBus ─┬─ dryGain ─────────────────────────┐
- *              └─ convolver×4 ─ wetGain×4 ──────────┴─ master ─ compressor ─ destination
- *
- * 说明：
- * - zones.json 只存声学参数（rt60 / preDelay / c80…），分区坐标由本文件的 ZONE_LAYOUTS 维护。
- * - 脉冲响应一律 normalize=false（实测默认 true 会把湿声压掉几十倍），
- *   湿声电平再由 wetTrim 统一补偿，避免削波。
- * - AudioContext 一律等用户手势再创建/恢复；createAudioEngine 阶段只做网络拉取与解码。
+/* ============================================================
+   录音棚 · 房中房的安静
+   ============================================================
+
+   尺寸：5.2 × 3.0 × 4.4 m（宽 × 高 × 深）
+
+   为什么这个场景是整套体验的收尾
+   -------------------------------
+   四个场景覆盖的混响区间：
+       教堂    3.1 - 6.3 s   ← 自然混响的长端
+       隧道    2.8 s          ← 平行硬面的驻波感
+       浴室    0.32 s         ← 硬壳小房间，高频亮（hf 1.06）
+       卧室    0.22 - 0.24 s  ← 织物把高频吃掉（hf 0.66-0.74）
+       录音棚  0.14 - 0.19 s  ← 人工设计的「不存在」
+
+   前四个是「找到一间房」：混响是房间材质的副产品。
+   录音棚是「设计一间不存在的房」：楔形吸音棉、悬浮地板、
+   双层玻璃——每一面墙都在跟声音作对。RT 0.14 秒已经低于
+   多数家用卧室，接近专业 voice-over booth；站在话筒前说话，
+   声音像被房间吞掉，连一点尾巴都不还给你。
+
+   与浴室的对照（同为短混响的两极）：
+       浴室  hf 1.06  高频比中频活得久 → 亮、脆、瓷砖味
+       录音棚 hf 0.64-0.72  高频先死 → 闷、干、死寂
+   同样 0.2 秒级别的余响，一个是「叮」，一个是「嗒」。
+
+   视觉：全项目最暗的场景。控制室一侧冷屏微光，录音间只有
+   一盏暖调音灯 + 设备指示灯。黑暗本身是声学叙事的一部分：
+   吸音材料不反光，专业空间不靠照明靠屏幕。
+   ============================================================ */
+
+const W = 5.2;      // 宽（x）
+const H$1 = 3.0;      // 高（y）
+const D = 4.4;      // 深（z）
+
+// 控制室在 z0 侧外（观察窗对面），宽约为录音间的 60%
+const CTRL_W = 3.4;
+const CTRL_D = 2.6;
+
+const ST = {
+  glass: 0x9ab4c0,       // 双层玻璃
+  black: 0x1c1c22,       // 设备黑
+  rack: 0x2a2a30,        // 机架
+  desk: 0x3a3640,        // 调音台桌面
+  screen: 0x86e0c8,      // 屏幕荧光绿
+  warm: 0xffd9a8,        // 暖调音灯
+  red: 0xe85c4a,         // REC 红灯
+  ledGreen: 0x7fe6c4,
+  ledAmber: 0xe8b04a,
+  wallDark: 0x24242c,    // 控制室墙
+};
+
+/* ---------------- 贴图 ---------------- */
+
+// 吸音棉：竖向楔条。这是录音棚的身份证，一定要读得出「楔形」——
+// 用明暗渐变模拟楔尖的受光面，比几何做真楔便宜得多。
+// bump 只给结构：每条楔一道 V 槽，不给噪点（棉面本身是哑的）。
+function makeFoamTexture(size = 512, cell = 64) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#26242c';
+  ctx.fillRect(0, 0, size, size);
+  const n = Math.round(size / cell);
+  for (let i = 0; i < n; i++) {
+    const x0 = i * cell;
+    // 每根楔：左面受光、右面背光、中间一条暗谷
+    const g1 = ctx.createLinearGradient(x0, 0, x0 + cell / 2, 0);
+    g1.addColorStop(0, '#1e1c22');
+    g1.addColorStop(1, '#4a4652');
+    ctx.fillStyle = g1;
+    ctx.fillRect(x0, 0, cell / 2, size);
+    const g2 = ctx.createLinearGradient(x0 + cell / 2, 0, x0 + cell, 0);
+    g2.addColorStop(0, '#4a4652');
+    g2.addColorStop(1, '#141318');
+    ctx.fillStyle = g2;
+    ctx.fillRect(x0 + cell / 2, 0, cell / 2, size);
+    // 楔顶尖线
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(x0 + cell / 2 - 1.5, 0, 3, size);
+    // 少量棉絮压痕
+    if (i % 3 === 0) {
+      ctx.fillStyle = 'rgba(255,255,255,0.03)';
+      ctx.beginPath();
+      ctx.ellipse(x0 + cell * 0.4, size * 0.3, cell * 0.2, cell * 0.5, 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  grainLayer$1(ctx, size, 0.018, 1.0);
+  return canvasTexture(cv);
+}
+
+// 悬浮木地板：宽板条，哑光
+function makeStudioFloorTexture(size = 512) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#6e5a44';
+  ctx.fillRect(0, 0, size, size);
+  const plank = size / 4;
+  for (let row = 0; row < 4; row++) {
+    // 板条间明度差
+    const v = 96 + ((row * 13 + 5) % 7) * 6;
+    ctx.fillStyle = `rgb(${v + 14},${v - 2},${v - 18})`;
+    ctx.fillRect(0, row * plank, size, plank - 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(0, row * plank + plank - 2, size, 2);
+    // 木纹：水平方向的长弧线
+    for (let k = 0; k < 5; k++) {
+      ctx.strokeStyle = `rgba(40,28,16,${0.10 + (k % 3) * 0.05})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const yy = row * plank + (k + 0.5) * plank / 5;
+      ctx.moveTo(0, yy);
+      ctx.bezierCurveTo(size * 0.3, yy + 4, size * 0.7, yy - 4, size, yy);
+      ctx.stroke();
+    }
+  }
+  grainLayer$1(ctx, size, 0.024, 1.0);
+  speckle$1(ctx, size, 500, 'rgba(30,20,12,0.10)', 7712);
+  return canvasTexture(cv);
+}
+
+// 控制室墙面：深色吸音软包，方块分割
+function makeCtlWallTexture(size = 256) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#1a1a20';
+  ctx.fillRect(0, 0, size, size);
+  const cell = size / 4;
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 4; c++) {
+      const v = 30 + ((r * 7 + c * 11) % 5) * 4;
+      ctx.fillStyle = `rgb(${v},${v},${v + 6})`;
+      ctx.fillRect(c * cell + 3, r * cell + 3, cell - 6, cell - 6);
+    }
+  }
+  grainLayer$1(ctx, size, 0.015, 1.0);
+  return canvasTexture(cv);
+}
+
+/* ---------------- 场景构建 ---------------- */
+
+function buildStudio() {
+  const group = new Group();
+  group.name = 'studio';
+  const collider = createColliders();
+  const addBox = (minX, maxX, minZ, maxZ) => collider.add(minX, maxX, minZ, maxZ);
+
+  /* ---------- 贴图与材质 ---------- */
+  const foamTex = makeFoamTexture(512, 64);
+  const floorTex = makeStudioFloorTexture(512);
+  floorTex.repeat.set(W / 2.6, D / 2.6);
+  floorTex.needsUpdate = true;
+  const ctlTex = makeCtlWallTexture(256);
+  ctlTex.repeat.set(2, 2);
+  ctlTex.needsUpdate = true;
+
+  const foamBump = makeBumpTexture$1(foamTex.image, 3.2);  // 楔形要立得起来
+  foamBump.repeat.set(1, 1);
+
+  // 吸音棉：完全哑光，极低 envMap——它存在的意义就是不吃光不反光
+  const mFoam = pbrMaterial(MAT.CLOTH, {
+    color: 0xffffff, map: foamTex, bumpMap: foamBump,
+    bumpScale: 0.55, roughness: 0.98, envMapIntensity: 0.06,
+  });
+  const mFloor = pbrMaterial(MAT.WOOD_DOOR, {
+    color: 0xffffff, map: floorTex, roughness: 0.52, envMapIntensity: 0.40,
+    clearcoat: 0.12, clearcoatRoughness: 0.6,
+  });
+  const mCtlWall = pbrMaterial(MAT.CLOTH, {
+    color: 0xffffff, map: ctlTex, roughness: 0.95, envMapIntensity: 0.10,
+  });
+  const mBlack = pbrMaterial(MAT.IRON, { color: ST.black, roughness: 0.60 });
+  const mRack = pbrMaterial(MAT.IRON, { color: ST.rack, roughness: 0.42 });
+  const mDesk = pbrMaterial(MAT.PLASTER, { color: ST.desk, roughness: 0.70 });
+  const mWoodTrim = pbrMaterial(MAT.WOOD_DARK, { roughness: 0.55 });
+
+  // 双层玻璃：不透明度 0.18 的淡青，看到控制室的冷光即可
+  const mGlass = pbrMaterial(MAT.GLASS_WIN, {
+    color: ST.glass, transparent: true, opacity: 0.16,
+    roughness: 0.05, envMapIntensity: 1.6, transmission: 0,
+  });
+
+  /* ---------- 录音间外壳 ---------- */
+  const floor = new Mesh(new PlaneGeometry(W, D), mFloor);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  group.add(floor);
+
+  const ceil = new Mesh(new PlaneGeometry(W, D), mFoam);
+  ceil.rotation.x = Math.PI / 2;
+  ceil.position.y = H$1;
+  group.add(ceil);
+
+  // 四面墙 + 控制室方向（z0）是玻璃
+  const wallX0 = new Mesh(new PlaneGeometry(D, H$1), mFoam);   // 吸音棉主墙
+  wallX0.rotation.y = Math.PI / 2;
+  wallX0.position.set(-W / 2, H$1 / 2, 0);
+  group.add(wallX0);
+
+  // 鼓位那面（x1）：下半木饰面、上半吸音棉——架子鼓贴墙，留一点活声
+  const mWoodWall = pbrMaterial(MAT.WOOD_DOOR, { color: 0x6a5642, roughness: 0.48, envMapIntensity: 0.35 });
+  const wallX1Low = new Mesh(new PlaneGeometry(D, H$1 * 0.45), mWoodWall);
+  wallX1Low.rotation.y = -Math.PI / 2;
+  wallX1Low.position.set(W / 2, H$1 * 0.225, 0);
+  group.add(wallX1Low);
+  const wallX1Up = new Mesh(new PlaneGeometry(D, H$1 * 0.55), mFoam);
+  wallX1Up.rotation.y = -Math.PI / 2;
+  wallX1Up.position.set(W / 2, H$1 * 0.775, 0);
+  group.add(wallX1Up);
+
+  const wallZ1 = new Mesh(new PlaneGeometry(W, H$1), mFoam);
+  wallZ1.rotation.y = Math.PI;
+  wallZ1.position.set(0, H$1 / 2, D / 2);
+  group.add(wallZ1);
+
+  // 观察窗墙（z0）：中间一大块双层玻璃，四周木框
+  const WIN_W = 2.6, WIN_H = 1.1, WIN_Y = 1.35;
+  const mFrame = mWoodTrim;
+  const wallZ0 = new Mesh(new PlaneGeometry(W, H$1), mCtlWall);
+  wallZ0.position.set(0, H$1 / 2, -D / 2);
+  group.add(wallZ0);
+
+  // 玻璃：离墙 4cm 内嵌（z-fight 线内），木框压边
+  const glass = new Mesh(new PlaneGeometry(WIN_W, WIN_H), mGlass);
+  glass.position.set(-0.4, WIN_Y, -D / 2 + 0.035);
+  group.add(glass);
+  // 玻璃后隐约的调音台剪影：两块发光屏幕
+  const mScreen = new MeshBasicMaterial({ color: ST.screen, toneMapped: false });
+  const sc1 = new Mesh(new PlaneGeometry(0.62, 0.34), mScreen);
+  sc1.position.set(-0.9, 1.05, -D / 2 + 0.06);
+  sc1.rotation.y = 0.16;
+  sc1.userData.noOutline = true;
+  group.add(sc1);
+  const sc2 = new Mesh(new PlaneGeometry(0.42, 0.26), mScreen);
+  sc2.position.set(0.3, 1.12, -D / 2 + 0.06);
+  sc2.rotation.y = -0.12;
+  sc2.userData.noOutline = true;
+  group.add(sc2);
+
+  // 窗框：四条木边
+  const fr1 = new Mesh(boxWithUV(WIN_W + 0.16, 0.08, 0.06, 2), mFrame);
+  fr1.position.set(-0.4, WIN_Y + WIN_H / 2 + 0.04, -D / 2 + 0.045);
+  group.add(fr1);
+  const fr2 = fr1.clone();
+  fr2.position.y = WIN_Y - WIN_H / 2 - 0.04;
+  group.add(fr2);
+  const frL = new Mesh(boxWithUV(0.08, WIN_H + 0.08, 0.06, 2), mFrame);
+  frL.position.set(-0.4 - WIN_W / 2 - 0.04, WIN_Y, -D / 2 + 0.045);
+  group.add(frL);
+  const frR = frL.clone();
+  frR.position.x = -0.4 + WIN_W / 2 + 0.04;
+  group.add(frR);
+
+  /* ---------- 吸音楔形墙的「立体感」 ----------
+     贴图渐变之外，用真实几何在主墙加 8 根浅楔条（半突出 4cm），
+     掠射角度下立体感完全不同——但只做主墙，避免 draw call 翻倍。 */
+  const wedgeGeo = new BoxGeometry(0.24, H$1, 0.04);
+  for (let i = 0; i < 8; i++) {
+    const w = new Mesh(wedgeGeo, mFoam);
+    w.position.set(-W / 2 + 0.02, H$1 / 2, -D / 2 + 0.3 + i * (D - 0.6) / 7);
+    w.rotation.y = 0;
+    group.add(w);
+  }
+
+  /* ---------- 家具与设备 ---------- */
+
+  // 话筒架（话筒位 z=2.2 对应 local z = 2.2 - D/2 = 0）
+  const micStand = new Group();
+  const mChrome = pbrMaterial(MAT.METAL_PIPE, { color: 0xb8c0c4, roughness: 0.25 });
+  const pole = new Mesh(new CylinderGeometry(0.014, 0.016, 1.55, 8), mChrome);
+  pole.position.y = 0.78;
+  micStand.add(pole);
+  const base = new Mesh(new CylinderGeometry(0.16, 0.18, 0.03, 16), mBlack);
+  base.position.y = 0.015;
+  micStand.add(base);
+  const arm = new Mesh(new CylinderGeometry(0.010, 0.012, 0.42, 8), mChrome);
+  arm.position.set(0.16, 1.52, 0);
+  arm.rotation.z = Math.PI / 2 - 0.5;
+  micStand.add(arm);
+  const micBody = new Mesh(new CylinderGeometry(0.032, 0.024, 0.13, 12), mRack);
+  micBody.position.set(0.33, 1.50, 0);
+  micBody.rotation.z = 0.5;
+  micStand.add(micBody);
+  const micGrill = new Mesh(new SphereGeometry(0.035, 12, 10), mRack);
+  micGrill.position.set(0.365, 1.555, 0);
+  micStand.add(micGrill);
+  micStand.position.set(-0.65, 0, 0.05);
+  micStand.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  group.add(micStand);
+
+  // 防喷罩：一圈半透黑
+  const pop = new Mesh(
+    new CircleGeometry(0.085, 16),
+    new MeshBasicMaterial({ color: 0x101014, transparent: true, opacity: 0.55, side: DoubleSide }),
+  );
+  pop.position.set(-0.5, 1.52, 0.04);
+  pop.userData.noOutline = true;
+  group.add(pop);
+
+  // 架子鼓（简形：底鼓 + 两只通鼓 + 镲）：鼓位在 (3.8, ·, 3.4) → local (1.2, ·, 1.2)
+  const drumGroup = new Group();
+  const mDrumShell = pbrMaterial(MAT.WOOD_PEW, { color: 0x8a2c2c, roughness: 0.30, envMapIntensity: 0.8 });
+  const mDrumHead = pbrMaterial(MAT.PLASTER, { color: 0xe8e4dc, roughness: 0.75 });
+  const mCymbal = pbrMaterial(MAT.GOLD, { color: 0xb8a050, roughness: 0.35 });
+
+  const kick = new Mesh(new CylinderGeometry(0.30, 0.30, 0.42, 20), mDrumShell);
+  kick.rotation.x = Math.PI / 2;
+  kick.position.set(0, 0.31, 0);
+  drumGroup.add(kick);
+  const kickFront = new Mesh(new CircleGeometry(0.30, 20), mDrumHead);
+  kickFront.position.set(0, 0.31, 0.215);
+  drumGroup.add(kickFront);
+
+  const tomGeo = new CylinderGeometry(0.14, 0.14, 0.22, 16);
+  const t1 = new Mesh(tomGeo, mDrumShell);
+  t1.position.set(-0.2, 0.62, -0.08);
+  t1.rotation.x = 0.35;
+  drumGroup.add(t1);
+  const t2 = new Mesh(tomGeo, mDrumShell);
+  t2.position.set(0.20, 0.62, -0.08);
+  t2.rotation.x = 0.35;
+  drumGroup.add(t2);
+
+  // 镲片：两片金盘
+  const cyGeo = new CylinderGeometry(0.17, 0.17, 0.008, 18);
+  const c1 = new Mesh(cyGeo, mCymbal);
+  c1.position.set(-0.45, 0.95, -0.12);
+  drumGroup.add(c1);
+  const c2 = new Mesh(cyGeo, mCymbal);
+  c2.position.set(0.48, 0.98, 0.05);
+  drumGroup.add(c2);
+  const cStand = new Mesh(new CylinderGeometry(0.009, 0.011, 1.0, 6), mChrome);
+  cStand.position.set(-0.45, 0.45, -0.12);
+  drumGroup.add(cStand);
+
+  drumGroup.position.set(1.25, 0, 1.15);
+  drumGroup.rotation.y = -2.4;   // 面向房间内侧
+  drumGroup.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  group.add(drumGroup);
+
+  // 耳机线缆盘（地上，黑色线圈）：话筒架与鼓位之间
+  const cable = new Mesh(
+    new TorusGeometry(0.16, 0.012, 8, 24),
+    mBlack,
+  );
+  cable.rotation.x = -Math.PI / 2;
+  cable.position.set(0.4, 0.014, 0.55);
+  cable.userData.noOutline = true;
+  group.add(cable);
+
+  // 墙角吉他（斜靠）
+  const guitar = new Group();
+  const gBody = new Mesh(new BoxGeometry(0.34, 0.44, 0.05), pbrMaterial(MAT.WOOD_PEW, { color: 0xb0722c, roughness: 0.28 }));
+  gBody.position.y = 0.22;
+  guitar.add(gBody);
+  const gNeck = new Mesh(new BoxGeometry(0.07, 0.62, 0.03), mWoodTrim);
+  gNeck.position.y = 0.72;
+  guitar.add(gNeck);
+  guitar.position.set(W / 2 - 0.16, 0, -D / 2 + 0.55);
+  guitar.rotation.set(0, -0.5, 0.14);
+  guitar.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  group.add(guitar);
+
+  /* ---------- 控制室（隔玻璃可见） ---------- */
+  const ctl = new Group();
+  const ctlFloor = new Mesh(new PlaneGeometry(CTRL_W, CTRL_D), mFloor);
+  ctlFloor.rotation.x = -Math.PI / 2;
+  ctlFloor.position.set(-0.4, -0.02, -D / 2 - CTRL_D / 2);
+  ctl.add(ctlFloor);
+  // 控制室外壳三面墙（玻璃面朝录音间，用暗墙围出体积）
+  const ctlWallMat = pbrMaterial(MAT.CLOTH, { color: ST.wallDark, roughness: 0.95, envMapIntensity: 0.08 });
+  const cw1 = new Mesh(new PlaneGeometry(CTRL_D, H$1), ctlWallMat);
+  cw1.rotation.y = Math.PI / 2;
+  cw1.position.set(-0.4 - CTRL_W / 2, H$1 / 2, -D / 2 - CTRL_D / 2);
+  ctl.add(cw1);
+  const cw2 = cw1.clone();
+  cw2.position.x = -0.4 + CTRL_W / 2;
+  ctl.add(cw2);
+  const cwBack = new Mesh(new PlaneGeometry(CTRL_W, H$1), ctlWallMat);
+  cwBack.rotation.y = Math.PI;
+  cwBack.position.set(-0.4, H$1 / 2, -D / 2 - CTRL_D);
+  ctl.add(cwBack);
+  const ctlCeil = new Mesh(new PlaneGeometry(CTRL_W, CTRL_D), ctlWallMat);
+  ctlCeil.rotation.x = Math.PI / 2;
+  ctlCeil.position.set(-0.4, H$1, -D / 2 - CTRL_D / 2);
+  ctl.add(ctlCeil);
+
+  // 调音台：桌身 + 斜面台 + 发光推子排
+  const consoleDesk = new Mesh(boxWithUV(2.2, 0.72, 0.85, 2), mDesk);
+  consoleDesk.position.set(-0.4, 0.36, -D / 2 - 0.75);
+  consoleDesk.castShadow = true;
+  ctl.add(consoleDesk);
+  const slant = new Mesh(boxWithUV(2.2, 0.06, 0.5, 2), mDesk);
+  slant.position.set(-0.4, 0.78, -D / 2 - 0.62);
+  slant.rotation.x = -0.35;
+  ctl.add(slant);
+  // 推子排：一排小 LED
+  const ledGeo = new BoxGeometry(0.032, 0.012, 0.012);
+  const ledColors = [ST.ledGreen, ST.ledAmber, ST.red];
+  for (let i = 0; i < 22; i++) {
+    const led = new Mesh(
+      ledGeo,
+      new MeshBasicMaterial({
+        color: ledColors[i % 3], toneMapped: false,
+      }),
+    );
+    led.position.set(-1.42 + i * 0.093, 0.80 + Math.sin(i * 2.1) * 0.012, -D / 2 - 0.55 + (i % 4) * 0.03);
+    led.userData.noOutline = true;
+    ctl.add(led);
+  }
+  // 监听音箱一对（近场架在桌上）
+  const monGeo = new BoxGeometry(0.24, 0.36, 0.20);
+  for (const x of [-1.35, 0.55]) {
+    const mon = new Mesh(monGeo, mBlack);
+    mon.position.set(-0.4 + x * 0.5 + x, 0.95, -D / 2 - 0.45);
+    mon.castShadow = true;
+    ctl.add(mon);
+    const cone = new Mesh(
+      new CircleGeometry(0.075, 14),
+      new MeshBasicMaterial({ color: 0x0c0c10 }),
+    );
+    cone.position.set(mon.position.x, mon.position.y - 0.03, -D / 2 - 0.348);
+    cone.userData.noOutline = true;
+    ctl.add(cone);
+  }
+  group.add(ctl);
+
+  /* ---------- 灯具 ---------- */
+
+  // 录音间：一盏暖调音灯（壁装，吸音棉墙上）
+  const lampShade = new Mesh(
+    new ConeGeometry(0.09, 0.14, 12, 1, true),
+    pbrMaterial(MAT.IRON, { color: 0x2c2c34, roughness: 0.4, side: DoubleSide }),
+  );
+  lampShade.position.set(-W / 2 + 0.18, 2.25, -0.9);
+  lampShade.rotation.z = Math.PI / 2;
+  group.add(lampShade);
+  const mLampGlow = emissiveSurface(ST.warm);
+  const lampBulb = new Mesh(new SphereGeometry(0.045, 10, 8), mLampGlow);
+  lampBulb.position.set(-W / 2 + 0.20, 2.22, -0.9);
+  group.add(lampBulb);
+
+  // REC 指示灯：观察窗上沿（录音间侧），呼吸红光
+  const mRec = new MeshBasicMaterial({ color: ST.red, toneMapped: false });
+  const recLight = new Mesh(new SphereGeometry(0.028, 10, 8), mRec);
+  recLight.position.set(0.9, WIN_Y + WIN_H / 2 + 0.10, -D / 2 + 0.06);
+  recLight.userData.noOutline = true;
+  group.add(recLight);
+  const recPlate = new Mesh(
+    new BoxGeometry(0.16, 0.07, 0.012),
+    mBlack,
+  );
+  recPlate.position.set(0.9, WIN_Y + WIN_H / 2 + 0.10, -D / 2 + 0.048);
+  group.add(recPlate);
+
+  /* ---------- 碰撞体 ----------
+     录音间四面围死（密闭房中房，没有对外的门洞）；
+     家具级碰撞：话筒架、鼓组、调音台桌。 */
+  addBox(-W / 2 - 0.5, -W / 2, -D / 2 - 0.5, D / 2 + 0.5);           // 吸音棉主墙
+  addBox(W / 2, W / 2 + 0.5, -D / 2 - 0.5, D / 2 + 0.5);             // 鼓位木墙
+  addBox(-W / 2 - 0.5, W / 2 + 0.5, D / 2, D / 2 + 0.5);             // 后墙软包
+  addBox(-W / 2 - 0.5, W / 2 + 0.5, -D / 2 - 0.6, -D / 2);           // 观察窗墙
+  addBox(-W / 2 - 1.0, W / 2 + 1.0, -D / 2 - CTRL_D - 0.5, -D / 2 - CTRL_D); // 控制室后墙
+  addBox(-0.95, -0.35, -0.25, 0.35);                                  // 话筒架
+  addBox(0.55, 1.95, 0.55, 1.85);                                     // 鼓组
+  addBox(-1.6, 0.8, -D / 2 - 1.3, -D / 2 - 0.2);                      // 调音台桌（控制室）
+
+  /* ---------- 分区 ----------
+     坐标与 zone_rir_v4.py 的 recv 逐一对上（local = recv - (W/2, ·, D/2)）：
+       mic   recv (1.0, 1.55, 2.2) → local (-1.6, ·, 0.0)
+       drums recv (3.8, 1.45, 3.4) → local (1.2, ·, 1.2) */
+  const zones = [
+    {
+      id: 'mic',
+      label: '话筒前',
+      position: [-1.6, 0, 0.0],
+      radius: 1.1,
+      influence: 1.0,
+    },
+    {
+      id: 'drums',
+      label: '鼓位',
+      position: [1.2, 0, 1.2],
+      radius: 1.2,
+      influence: 1.0,
+    },
+  ];
+
+  const spawn = [-0.2, 1.55, 1.1];
+  const yaw = 0;   // 面向 -Z 侧的观察窗方向不对，面向话筒位
+
+  /* ---------- 动效 ---------- */
+  function update(time) {
+    // REC 灯呼吸
+    const pulse = 0.55 + 0.45 * Math.sin(time * 2.4);
+    mRec.color.setHex(ST.red).multiplyScalar(0.5 + 0.5 * pulse);
+    // 屏幕微闪
+    mScreen.color.setHex(ST.screen).multiplyScalar(0.92 + 0.08 * Math.sin(time * 17.0));
+  }
+
+  /* ---------- 灯光 ---------- */
+  // 全项目最暗。一个方向光都不给——密闭室内没有日光。
+  // 层次全靠：调音灯（暖）、屏幕（冷）、LED（点彩）。
+  const lighting = {
+    env: 'studio-night',
+    envIntensity: 0.30,
+    exposure: 1.05,
+    background: 0x0c0c10,
+    bloom: true,
+    vignette: 0.44,
+    saturation: 1.02,
+    contrast: 1.14,
+    ambient: { sky: 0x4a4a56, ground: 0x242430, intensity: 0.78 },
+    key: {
+      color: 0xffd9a8, intensity: 1.75,
+      position: [-W / 2 - 0.5, 2.4, -0.9], target: [0, 0.6, 0.3],
+    },
+    rim: {
+      color: 0x86e0c8, intensity: 0.34,
+      position: [0, 2.6, -D / 2 - 1.2], target: [0, 1.2, 0.5],   // 屏幕冷光洒进录音间
+    },
+    bounce: {
+      color: 0x3a3a44, intensity: 0.10,
+      position: [0, -0.8, 0], target: [0, 1.5, 0],
+    },
+    windowLights: [
+      { color: 0x86e0c8, intensity: 2.2, position: [0, 1.4, -D / 2 - 0.5], distance: 7, decay: 2 },
+      { color: 0xffd9a8, intensity: 1.6, position: [-W / 2 + 0.2, 2.2, -0.9], distance: 6, decay: 2 },
+    ],
+  };
+
+  return {
+    group,
+    colliders: collider.list,
+    zones,
+    spawn,
+    yaw,
+    shafts: [],
+    update,
+    lighting,
+  };
+}
+
+/* ============================================================
+   星环厅 · 环绕的舞台
+   ============================================================
+
+   直径 14m 的圆形阶梯剧场。这是项目的第六个空间，也是唯一
+   「为环绕而生」的空间：
+
+   其他五个场景验证「走动时混响怎么变」——人是变量，房间是常量。
+   星环厅反过来：房间是常量，音源绕着中央舞台飞行——**声源是变量**。
+   站在台阶上不动，一颗发光小球带着音乐绕你转圈，
+   它飞向墙面时声音变远变湿，掠过头顶时高音压下来，走到背后
+   被身体挡住——HRTF 的锥形区效应（cone of confusion）第一次
+   在这个项目里成为玩法本身。
+
+   声学：等效矩形盒 13.6 × 6.2 × 11.6（圆厅的标准近似），
+   RT ≈ 2.0s——够长，环绕的尾巴才拖得出来；观众席织物把
+   高频压住（hfRatio 0.78-0.81），不会混成一锅。
+
+   视觉：暗厅。一圈地面引导灯 + 中央悬空舞台的边缘灯带 +
+   环绕音源的发光小球。球就是主角。
+   ============================================================ */
+
+const R = 7.0;       // 半径（米）
+const H = 6.0;       // 净高
+
+const RG = {
+  wall: 0x6a6674,       // 墙面中暖灰（暗厅也要有反差，贴图 albedo 是乘数）
+  step: 0x6a667c,       // 台阶
+  stage: 0x1a1a22,      // 舞台黑
+  brass: 0xb8a06a,      // 黄铜饰件
+  seat: 0x7a4a5c,       // 座椅酒红
+  glow: 0xe8c890,       // 灯带暖金
+  cyan: 0x7fd8e8,       // 引导灯冷青
+  orb: 0xffe8b8,        // 环绕小球暖白
+};
+
+/* ---------------- 贴图 ---------------- */
+
+function makeRingFloorTexture(size = 512) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#4a4754';
+  ctx.fillRect(0, 0, size, size);
+  // 大块石材 + 细缝
+  const n = 4;
+  const cell = size / n;
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      const v = 36 + ((r * 7 + c * 13) % 6) * 3;
+      ctx.fillStyle = `rgb(${v},${v - 1},${v + 4})`;
+      ctx.fillRect(c * cell + 2, r * cell + 2, cell - 4, cell - 4);
+    }
+  }
+  grainLayer$1(ctx, size, 0.022, 1.0);
+  speckle$1(ctx, size, 700, 'rgba(0,0,0,0.16)', 3311);
+  return canvasTexture(cv);
+}
+
+/* ---------------- 场景构建 ---------------- */
+
+function buildRing() {
+  const group = new Group();
+  group.name = 'ring';
+  const collider = createColliders();
+  const addBox = (minX, maxX, minZ, maxZ) => collider.add(minX, maxX, minZ, maxZ);
+
+  const floorTex = makeRingFloorTexture(512);
+  floorTex.repeat.set(5, 5);
+  floorTex.needsUpdate = true;
+  const mFloor = pbrMaterial(MAT.CONCRETE, {
+    color: 0xffffff, map: floorTex, roughness: 0.55, envMapIntensity: 0.30,
+  });
+  const mWall = pbrMaterial(MAT.PLASTER, { color: RG.wall, roughness: 0.85, envMapIntensity: 0.18 });
+  const mStep = pbrMaterial(MAT.PLASTER, { color: RG.step, roughness: 0.80, envMapIntensity: 0.22 });
+  const mStage = pbrMaterial(MAT.WOOD_DARK, { color: RG.stage, roughness: 0.60 });
+  const mBrass = pbrMaterial(MAT.GOLD, { color: RG.brass, roughness: 0.35 });
+  const mSeat = pbrMaterial(MAT.CLOTH, { color: RG.seat, roughness: 0.92, envMapIntensity: 0.12 });
+
+  /* ---------- 圆形外壳 ---------- */
+  // 墙：CylinderGeometry 内面。openEnded 只留侧面
+  const wall = new Mesh(
+    new CylinderGeometry(R, R, H, 48, 1, true),
+    mWall,
+  );
+  wall.position.y = H / 2;
+  wall.material.side = BackSide;
+  group.add(wall);
+
+  const floor = new Mesh(new CircleGeometry(R, 48), mFloor);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  group.add(floor);
+
+  const ceil = new Mesh(new CircleGeometry(R, 48), mWall);
+  ceil.rotation.x = Math.PI / 2;
+  ceil.position.y = H;
+  group.add(ceil);
+
+  /* ---------- 台阶（三圈弧形座席） ---------- */
+  // 每圈：一段圆环台（CylinderGeometry 近似弧段，整圈更便宜且视觉相同）
+  const stepR = [5.9, 6.35, 6.8];   // 三圈半径
+  const stepH = [0.45, 0.9, 1.35];
+  for (let i = 0; i < 3; i++) {
+    const ring = new Mesh(
+      new CylinderGeometry(stepR[i], stepR[i], stepH[i], 48),
+      mStep,
+    );
+    ring.position.y = stepH[i] / 2;
+    group.add(ring);
+    // 座椅垫（视觉提示「这是观众席」，一圈矮圆盘）
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2 + i * 0.2;
+      if (Math.abs(a - Math.PI) < 0.35) continue;   // 正后方留过道口
+      const seat = new Mesh(new CylinderGeometry(0.26, 0.22, 0.10, 10), mSeat);
+      seat.position.set(Math.cos(a) * (stepR[i] - 0.28), stepH[i] + 0.05, Math.sin(a) * (stepR[i] - 0.28));
+      group.add(seat);
+    }
+    // 碰撞：每圈一个环形碰撞近似（方框近似环，过道口不堵——碰撞是给走动的玩家，
+    // 环形台直接整圈挡住更简单可靠）
+    addBox(-stepR[i], stepR[i], -stepR[i], stepR[i]);
+  }
+
+  /* ---------- 中央舞台（悬空圆盘） ---------- */
+  const stageR = 2.2;
+  const stage = new Mesh(new CylinderGeometry(stageR, stageR + 0.15, 0.35, 40), mStage);
+  stage.position.y = 1.15;
+  group.add(stage);
+  // 支柱四根（细，藏在舞台下方）
+  for (const [dx, dz] of [[0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) {
+    const leg = new Mesh(new CylinderGeometry(0.05, 0.06, 1.0, 8), mBrass);
+    leg.position.set(dx, 0.5, dz);
+    group.add(leg);
+  }
+  // 舞台边缘灯带：48 段小发光条围一圈
+  const ledGeo = new BoxGeometry(0.28, 0.03, 0.03);
+  for (let k = 0; k < 48; k++) {
+    const a = (k / 48) * Math.PI * 2;
+    const led = new Mesh(ledGeo, new MeshBasicMaterial({
+      color: RG.glow, toneMapped: false,
+    }));
+    led.position.set(Math.cos(a) * (stageR + 0.06), 1.02, Math.sin(a) * (stageR + 0.06));
+    led.rotation.y = -a;
+    led.userData.noOutline = true;
+    group.add(led);
+  }
+
+  /* ---------- 地面引导灯：一圈冷青光点 ---------- */
+  const guideGeo = new CylinderGeometry(0.045, 0.06, 0.02, 8);
+  const guides = [];
+  for (let k = 0; k < 24; k++) {
+    const a = (k / 24) * Math.PI * 2;
+    const g = new Mesh(guideGeo, new MeshBasicMaterial({
+      color: RG.cyan, toneMapped: false,
+    }));
+    g.position.set(Math.cos(a) * 3.6, 0.011, Math.sin(a) * 3.6);
+    g.userData.noOutline = true;
+    guides.push(g);
+    group.add(g);
+  }
+
+  /* ---------- 环绕发光小球（双源对转的两颗） ---------- */
+  const orbGeo = new SphereGeometry(0.11, 16, 12);
+  const orbA = new Mesh(orbGeo, new MeshBasicMaterial({
+    color: RG.orb, toneMapped: false,
+  }));
+  orbA.userData.noOutline = true;
+  group.add(orbA);
+  const orbB = new Mesh(orbGeo, new MeshBasicMaterial({
+    color: RG.cyan, toneMapped: false,
+  }));
+  orbB.userData.noOutline = true;
+  orbB.visible = false;   // 双源开关默认关
+  group.add(orbB);
+
+  /* ---------- 碰撞体：外墙一圈 ---------- */
+  addBox(-R - 0.5, R + 0.5, -R - 0.5, -R + 0.4);   // 简化：四面外墙（圆墙用方框围住）
+  addBox(-R - 0.5, R + 0.5, R - 0.4, R + 0.5);
+  addBox(-R - 0.5, -R + 0.4, -R - 0.5, R + 0.5);
+  addBox(R - 0.4, R + 0.5, -R - 0.5, R + 0.5);
+  // 舞台底部：玩家不能穿到舞台正下方块里
+  addBox(-stageR, stageR, -stageR, stageR);
+
+  /* ---------- 分区 ----------
+     recv 与 zone_rir_v4.py 对上（local = recv - (W/2, ·, D/2)，
+     等效盒 13.6 × 6.2 × 11.6，原点在盒角）：
+       center  recv (6.2, 3.2, 6.2)  → local (6.8, ·, 5.8)  → 场心 (0, ·, 0)
+       tiers   recv (6.2, 2.6, 9.4)  → local (6.8, ·, 3.6)  → 场内 (0, ·, -3.0)
+       gallery recv (1.4, 3.4, 6.2)  → local (-5.2, ·, 5.8) → 场内 (-6.2, ·, 0)
+     场景坐标以圆心为原点：scene = local - (W/2, ·, D/2) 反向映射 */
+  const zones = [
+    { id: 'center', label: '舞台中心', position: [0, 0, 0], radius: 2.4, influence: 1.0 },
+    { id: 'tiers', label: '台阶座席', position: [0, 0, -3], radius: 3.2, influence: 1.0 },
+    { id: 'gallery', label: '外廊', position: [-6.2, 0, 0], radius: 3.0, influence: 1.0 },
+  ];
+
+  // 出生点：台阶区（半径 4.6，后方），面向舞台
+  const spawn = [0, 1.62, 4.6];
+  const yaw = 0;   // 面向 -Z，即舞台方向
+  function update(time) {
+    // 引导灯波浪流转
+    for (let i = 0; i < guides.length; i++) {
+      const w = 0.55 + 0.45 * Math.sin(time * 1.3 - i * 0.52);
+      guides[i].material.color.setHex(RG.cyan).multiplyScalar(w);
+    }
+  }
+
+  /* ---------- 灯光 ---------- */
+  const lighting = {
+    env: 'studio-night',     // 复用最暗的室内环境预设
+    envIntensity: 0.35,
+    exposure: 1.10,
+    background: 0x0a0a0e,
+    bloom: true,
+    vignette: 0.38,
+    saturation: 1.08,
+    contrast: 1.08,
+    ambient: { sky: 0x5e5c6a, ground: 0x38363f, intensity: 1.05 },
+    // 主光：舞台上方一盏顶灯，直照圆盘
+    key: {
+      color: 0xffe0b0, intensity: 1.9,
+      position: [0, H - 0.4, 0], target: [0, 0, 0],
+      shadow: { left: -10, right: 10, top: 10, bottom: -10, near: 0.5, far: 20 },
+    },
+    // 冷青补光：从入口方向斜上来，勾出台阶轮廓
+    rim: {
+      color: 0x7fd8e8, intensity: 0.55,
+      position: [0, 3.2, R], target: [0, 1.0, 0],
+    },
+    bounce: {
+      color: 0x4a4452, intensity: 0.14,
+      position: [0, -0.9, 0], target: [0, 1.5, 0],
+    },
+    windowLights: [
+      // 舞台正上点光（暖），照亮中心区
+      { color: 0xffe0b0, intensity: 6.0, position: [0, 4.2, 0], distance: 40, decay: 1.2 },
+      // 墙面 wash（青），一圈不均匀
+      { color: 0x7fd8e8, intensity: 4.0, position: [-R + 0.4, 2.6, 0], distance: 30, decay: 1.4 },
+      { color: 0xffe0b0, intensity: 3.0, position: [R - 0.4, 2.2, 1.5], distance: 30, decay: 1.4 },
+    ],
+  };
+
+  return {
+    group,
+    colliders: collider.list,
+    zones,
+    spawn,
+    yaw,
+    shafts: [],
+    update,
+    lighting,
+    // 环绕系统专用出口：orbit 状态机直接操作这两颗球
+    orbit: { orbA, orbB },
+  };
+}
+
+/* Position-driven HRTF orbit. The fixed room chain is muted by its caller. */
+const TAU = Math.PI * 2;
+
+function createOrbitAudio({ getCtx, getMasterGain }) {
+  let ctx = null;
+  let input = null;
+  let splitter = null;
+  let gainA = null;
+  let gainB = null;
+  let pannerA = null;
+  let pannerB = null;
+  let source = null;
+  let channels = 1;
+  let dual = false;
+  let enabled = false;
+  let speed = 0.35;
+  let pathMode = 'circle';
+  let phase = 0;
+  let orbA = null;
+  let orbB = null;
+  let wetConv = null;
+  let wetGain = null;
+  let wetZoneId = '';
+  let wetDualConnected = false;
+  const roomIRs = new Map();
+  const targetA = { x: 0, y: 1.7, z: 0 };
+  const targetB = { x: 0, y: 1.7, z: 0 };
+
+  function createPanner() {
+    const node = ctx.createPanner();
+    node.panningModel = 'HRTF';
+    node.distanceModel = 'inverse';
+    node.refDistance = 1.2;
+    node.rolloffFactor = 0.8;
+    node.maxDistance = 30;
+    return node;
+  }
+
+  function ensureNodes() {
+    if (ctx || !getCtx?.() || !getMasterGain?.()) return;
+    ctx = getCtx();
+    input = ctx.createGain();
+    input.gain.value = 0;
+    gainA = ctx.createGain();
+    gainB = ctx.createGain();
+    gainB.gain.value = 0;
+    pannerA = createPanner();
+    pannerB = createPanner();
+    splitter = ctx.createChannelSplitter(2);
+    input.connect(gainA);
+    input.connect(gainB);
+    gainA.connect(pannerA);
+    gainB.connect(pannerB);
+    pannerA.connect(getMasterGain());
+    pannerB.connect(getMasterGain());
+  }
+
+  function attach(node) {
+    ensureNodes();
+    if (!ctx) return false;
+    source?.disconnect(input);
+    source = node;
+    source.connect(input);
+    return true;
+  }
+
+  function setEnabled(value) {
+    ensureNodes();
+    enabled = !!value;
+    if (input) input.gain.value = enabled ? 1 : 0;
+    if (wetGain) wetGain.gain.value = enabled ? wetGain.gain.value : 0;
+    if (!enabled) {
+      orbA && (orbA.visible = false);
+      orbB && (orbB.visible = false);
+    }
+  }
+
+  function setSourceChannels(count) {
+    channels = count >= 2 ? 2 : 1;
+    if (channels < 2) setParams({ newDual: false });
+  }
+
+  function setParams({ newSpeed, newPathMode, newDual }) {
+    if (Number.isFinite(newSpeed)) speed = Math.max(0.05, Math.min(1.2, newSpeed));
+    if (newPathMode === 'circle' || newPathMode === 'lissajous') {
+      if (newPathMode !== pathMode) phase = 0;
+      pathMode = newPathMode;
+    }
+    if (typeof newDual === 'boolean') {
+      dual = newDual && channels === 2;
+      if (!gainB) return;
+      gainB.gain.value = dual ? 1 : 0;
+      if (dual) {
+        try { input.disconnect(gainA); } catch { /* No direct path in stereo mode. */ }
+        try { input.disconnect(gainB); } catch { /* No direct path in stereo mode. */ }
+        splitter.connect(gainA, 0);
+        splitter.connect(gainB, 1);
+        input.connect(splitter);
+      } else {
+        try { input.disconnect(splitter); } catch { /* Splitter has not been attached. */ }
+        splitter.disconnect();
+        input.connect(gainA);
+        input.connect(gainB);
+      }
+    }
+  }
+
+  function setRoomIR(buffer, wetScale, zoneId) {
+    roomIRs.set(zoneId, { buffer, wetScale });
+  }
+
+  function setRoomWeights(weights) {
+    if (!ctx || !input) return;
+    const [zoneId, weight] = Object.entries(weights || {}).sort((a, b) => b[1] - a[1])[0] || [];
+    const ir = roomIRs.get(zoneId);
+    if (!ir) return;
+    if (!wetConv) {
+      wetConv = ctx.createConvolver();
+      wetConv.normalize = false;
+      wetGain = ctx.createGain();
+      wetGain.gain.value = 0;
+      pannerA.connect(wetConv);
+      wetConv.connect(wetGain);
+      wetGain.connect(getMasterGain());
+    }
+    if (wetZoneId !== zoneId) {
+      wetConv.buffer = ir.buffer;
+      wetZoneId = zoneId;
+    }
+    wetGain.gain.setTargetAtTime(enabled ? ir.wetScale * weight : 0, ctx.currentTime, 0.08);
+  }
+
+  function move(panner, target) {
+    const now = ctx.currentTime;
+    if (panner.positionX) {
+      panner.positionX.setTargetAtTime(target.x, now, 0.05);
+      panner.positionY.setTargetAtTime(target.y, now, 0.05);
+      panner.positionZ.setTargetAtTime(target.z, now, 0.05);
+    } else panner.setPosition(target.x, target.y, target.z);
+  }
+
+  function update(dt, listener, nextA, nextB) {
+    orbA = nextA || orbA;
+    orbB = nextB || orbB;
+    if (!enabled || !ctx) return;
+    phase += dt;
+    const a = phase * TAU * speed;
+    const circle = pathMode === 'circle';
+    targetA.x = listener.x + (circle ? Math.cos(a) : Math.sin(a)) * 3.2;
+    targetA.z = listener.z + (circle ? Math.sin(a) : Math.sin(a * 2 + Math.PI / 2) * 0.7) * 3.2;
+    targetA.y = 1.7 + Math.sin(a * 0.5) * 0.8;
+    move(pannerA, targetA);
+    if (orbA) { orbA.position.set(targetA.x, targetA.y, targetA.z); orbA.visible = true; }
+    if (dual) {
+      const b = -a + Math.PI;
+      targetB.x = listener.x + (circle ? Math.cos(b) : Math.sin(b)) * 3.2;
+      targetB.z = listener.z + (circle ? Math.sin(b) : Math.sin(b * 2 + Math.PI / 2) * 0.7) * 3.2;
+      targetB.y = 1.7 - Math.sin(a * 0.5) * 0.4;
+      move(pannerB, targetB);
+      if (wetConv && !wetDualConnected) {
+        pannerB.connect(wetConv);
+        wetDualConnected = true;
+      }
+      if (orbB) { orbB.position.set(targetB.x, targetB.y, targetB.z); orbB.visible = true; }
+    } else if (orbB) orbB.visible = false;
+  }
+
+  return {
+    attach, setEnabled, setParams, setSourceChannels, setRoomIR, setRoomWeights, update,
+    get enabled() { return enabled; },
+    inspect() {
+      return {
+        enabled, dualSource: dual, dualAvailable: channels === 2, attached: !!source,
+        outputGain: input?.gain.value || 0, wetZoneId,
+        targets: [{ ...targetA }, { ...targetB }],
+        panners: [pannerA, pannerB].filter(Boolean).map((p) => ({ model: p.panningModel, x: p.positionX.value, y: p.positionY.value, z: p.positionZ.value })),
+      };
+    },
+    dispose() {
+      source?.disconnect(input);
+      for (const node of [input, splitter, gainA, gainB, pannerA, pannerB, wetConv, wetGain]) node?.disconnect();
+      roomIRs.clear();
+      ctx = null;
+    },
+  };
+}
+
+/* ============================================================
+   声音路径可视化
+   ============================================================
+
+   从化身（声源）出发的光束：
+     · 1 条直达光束：化身 → 听者（相机方向的声音）
+     · N 条分区弧线：化身 → 各分区中心，亮度 = 该分区实时权重
+       （走到哪个区，那区的光束就亮——「声音在往哪里弹」一眼看懂）
+
+   材质全部 AdditiveBlending + 低透明度（默认 0.2），
+   只做发光不做遮挡，不抢场景。透明度与开关由 HUD 控制。
+   ============================================================ */
+
+function createSoundVis(scene, zones, getAvatarPos, getCameraPos) {
+  const group = new Group();
+  group.userData.noOutline = true;
+  group.visible = false;          // 开关默认关
+  let opacity = 0.2;
+
+  // 直达光束：化身 → 相机
+  const directGeo = new BufferGeometry().setFromPoints([
+    new Vector3(), new Vector3(),
+  ]);
+  const directMat = new LineBasicMaterial({
+    color: 0xffe8b8, transparent: true, opacity,
+    blending: AdditiveBlending, depthWrite: false, toneMapped: false,
+  });
+  const directLine = new Line(directGeo, directMat);
+  directLine.frustumCulled = false;
+  group.add(directLine);
+
+  // 分区弧线：每区一条弯曲光束（二次贝塞尔，控制点抬向墙面方向）
+  const zoneLines = zones.map((z) => {
+    const geo = new BufferGeometry().setFromPoints(
+      new QuadraticBezierCurve3(
+        new Vector3(), new Vector3(), new Vector3(),
+      ).getPoints(24),
+    );
+    const mat = new LineBasicMaterial({
+      color: 0x7fd8e8, transparent: true, opacity: 0.05,
+      blending: AdditiveBlending, depthWrite: false, toneMapped: false,
+    });
+    const line = new Line(geo, mat);
+    line.frustumCulled = false;
+    group.add(line);
+    return { line, mat, zone: z };
+  });
+
+  scene.add(group);
+
+  const _a = new Vector3();
+  const _b = new Vector3();
+  const _mid = new Vector3();
+
+  function update(weights) {
+    if (!group.visible) return;
+    const ap = getAvatarPos();
+    const cp = getCameraPos();
+
+    // 直达束
+    _a.set(ap.x, 1.5, ap.z);
+    _b.copy(cp);
+    const pos = directGeo.attributes.position;
+    pos.setXYZ(0, _a.x, _a.y, _a.z);
+    pos.setXYZ(1, _b.x, _b.y, _b.z);
+    pos.needsUpdate = true;
+    directMat.opacity = opacity;
+
+    // 分区弧线：亮度跟权重走
+    for (const { line, mat, zone } of zoneLines) {
+      const w = weights?.[zone.id] ?? 0;
+      mat.opacity = opacity * Math.min(1.6, w * 2.2);   // 权重放大，弱区也隐约可见
+      if (mat.opacity < 0.005) { line.visible = false; continue; }
+      line.visible = true;
+      _a.set(ap.x, 1.5, ap.z);
+      _b.set(zone.position[0], 1.6, zone.position[2]);
+      // 控制点：中点抬高 1.6m，弧线从头顶弯过去
+      _mid.copy(_a).add(_b).multiplyScalar(0.5);
+      _mid.y += 1.6;
+      const curve = new QuadraticBezierCurve3(_a.clone(), _mid.clone(), _b.clone());
+      const pts = curve.getPoints(24);
+      const attr = line.geometry.attributes.position;
+      for (let i = 0; i < pts.length; i++) {
+        attr.setXYZ(i, pts[i].x, pts[i].y, pts[i].z);
+      }
+      attr.needsUpdate = true;
+    }
+  }
+
+  return {
+    update,
+    setVisible(v) { group.visible = v; },
+    setOpacity(v) {
+      opacity = Math.max(0.02, Math.min(1, v));
+      directMat.opacity = opacity;
+      for (const { mat, zone } of zoneLines) mat.opacity = opacity * Math.min(1.6, (zone.weight || 0) * 2.2);
+    },
+    get visible() { return group.visible; },
+    dispose() {
+      scene.remove(group);
+      directGeo.dispose();
+      directMat.dispose();
+      zoneLines.forEach((z) => { z.line.geometry.dispose(); z.mat.dispose(); });
+    },
+  };
+}
+
+/* 用户歌曲只存访客自己的 IndexedDB；与声学包共用库、分开仓库。 */
+const DB_NAME = 'acoustic-space-music';
+const STORE = 'tracks';
+
+async function openDB() {
+  if (!('indexedDB' in window)) throw new Error('无 IndexedDB');
+  const read = (version) => new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, version);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('本地存储等待其他页面关闭'));
+  });
+  const db = await read();
+  if (db.objectStoreNames.contains(STORE)) return db;
+  const nextVersion = db.version + 1;
+  db.close();
+  return read(nextVersion);
+}
+
+async function saveTrack(name, arrayBuffer) {
+  try {
+    const db = await openDB();
+    const stored = await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).put({ name, data: arrayBuffer, savedAt: Date.now() }, 'last');
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+    return stored;
+  } catch (error) {
+    console.warn('[storage] 歌曲保存失败', error.message);
+    return false;
+  }
+}
+
+async function loadTrack() {
+  try {
+    const db = await openDB();
+    const track = await new Promise((resolve, reject) => {
+      const req = db.transaction(STORE, 'readonly').objectStore(STORE).get('last');
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return track;
+  } catch (error) {
+    console.warn('[storage] 歌曲读取失败', error.message);
+    return null;
+  }
+}
+
+/* 缓存键取音频包实际 SHA-256，换包即换键，不会复用旧 PCM。 */
+const PACK_DB = 'acoustic-space-music';
+const VERSION_URL = 'audio/pack-version.json';
+let packPromise = null;
+
+function idbPack(mode, key, value) {
+  return new Promise((resolve) => {
+    let db;
+    const timer = setTimeout(() => { db?.close(); resolve(null); }, 15000);
+    let settled = false;
+    const done = (result) => { if (settled) return; settled = true; clearTimeout(timer); db?.close(); resolve(result); };
+    try {
+      const req = indexedDB.open(PACK_DB, 2);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('pack')) req.result.createObjectStore('pack');
+      };
+      req.onsuccess = () => {
+        db = req.result;
+        try {
+          const r = db.transaction('pack', mode).objectStore('pack')[mode === 'readonly' ? 'get' : 'put'](...(mode === 'readonly' ? [key] : [value, key]));
+          r.onsuccess = () => done(mode === 'readonly' ? (r.result || null) : true);
+          r.onerror = () => done(null);
+        } catch { done(null); }
+      };
+      req.onerror = () => done(null);
+      req.onblocked = () => done(null);
+    } catch { done(null); }
+  });
+}
+
+function parsePack(buffer) {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length < 12 || new TextDecoder().decode(bytes.subarray(0, 8)) !== 'RIRPKG01') {
+    throw new Error('音频包格式不正确');
+  }
+  const view = new DataView(buffer);
+  const count = view.getUint32(8, true);
+  if (count > 1000) throw new Error('音频包目录不正确');
+  let cursor = 12;
+  const entries = [];
+  for (let i = 0; i < count; i++) {
+    if (cursor + 2 > bytes.length) throw new Error('音频包目录不完整');
+    const nameLen = view.getUint16(cursor, true); cursor += 2;
+    if (cursor + nameLen + 8 > bytes.length) throw new Error('音频包目录不完整');
+    const name = new TextDecoder().decode(bytes.subarray(cursor, cursor + nameLen)); cursor += nameLen;
+    const offset = view.getUint32(cursor, true); cursor += 4;
+    const size = view.getUint32(cursor, true); cursor += 4;
+    entries.push({ name, offset, size });
+  }
+  const out = Object.create(null);
+  for (const e of entries) {
+    const start = cursor + e.offset;
+    if (start < cursor || start + e.size > bytes.length) throw new Error(`音频包条目越界：${e.name}`);
+    out[e.name] = buffer.slice(start, start + e.size);
+  }
+  return out;
+}
+
+async function download(onProgress) {
+  let compressed;
+  try {
+    const res = await fetch('audio/pack.dat.z');
+    if (!res.ok) throw new Error(`压缩音频包返回 ${res.status}`);
+    const total = Number(res.headers.get('content-length')) || 0;
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      if (total) onProgress?.(received / total);
+    }
+    const bytes = new Uint8Array(received);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+    compressed = bytes;
+    if (typeof DecompressionStream !== 'function') throw new Error('浏览器不支持压缩包解压');
+    return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+  } catch (error) {
+    console.warn('[audio] 压缩包读取失败，读取未压缩包', error.message);
+    const res = await fetch('audio/pack.dat');
+    if (!res.ok) throw new Error(`音频包返回 ${res.status}`);
+    return res.arrayBuffer();
+  }
+}
+
+function loadAudioPack(onProgress) {
+  if (packPromise) return packPromise;
+  packPromise = (async () => {
+    const response = await fetch(VERSION_URL, { cache: 'no-cache' });
+    if (!response.ok) throw new Error(`音频包版本返回 ${response.status}`);
+    const version = await response.json();
+    const key = `pack-${version.sha256}`;
+    const cached = await idbPack('readonly', key, null);
+    if (cached?.data) {
+      try {
+        const entries = parsePack(cached.data);
+        onProgress?.(1);
+        return entries;
+      } catch { /* Replaced below with the current download. */ }
+    }
+    const buffer = await download(onProgress);
+    const entries = parsePack(buffer);
+    await idbPack('readwrite', key, { data: buffer, savedAt: Date.now() });
+    return entries;
+  })().catch((error) => { packPromise = null; throw error; });
+  return packPromise;
+}
+
+/* 位置卷积引擎：用户音乐 → 干声 + 分区 IR → 主输出。
+ * zones.json 提供 IR 条目与标定；实际坐标由场景布局传入。
  */
 
 const ZONES_URL = 'audio/zones.json';
-// 单个二进制包：4 段 RIR + demo 音乐。直接请求 .wav 会被下载管理器（IDM/迅雷等）
-// 拦成"下载文件"，fetch 失败还弹窗；.bin + ArrayBuffer 不会被拦。
-const PACK_URL$1 = 'audio/pack.dat';
-const PACK_MAGIC = 'RIRPKG01';
-
-const WEIGHT_SMOOTH = 0.08; // 权重平滑时间常数（秒）
-// 湿声相对干声的电平。1.0 = 一样响；0.5 = 湿声比干声低 6dB。
-// 实测：教堂 RT60 5.5s 的 IR 归一化后，0.5 已经能清楚听到「房间」，
-// 再高就开始糊。0.62 是兼顾「听得见空间」和「音乐不变浑」的折中。
-const WET_MIX = 0.62;
+const WEIGHT_SMOOTH = 0.08;
 const DEFAULT_MASTER = 0.8;
 const DEFAULT_WET = 0.4;
-const FALLBACK_LOOP = 60; // 内置合成音乐循环长度（秒）
-const CHORD_LEN = 15; // 每个和弦持续 15 秒，4 个和弦 = 60 秒
-
-/* 分区坐标表：id 与 zones.json 里的 name 对应。
- * 坐标由几何决定，不能在音频模块里凭感觉写——换场景时由 main.js 通过
- * setZoneLayout() 注入实际坐标，这里的表只是保底默认值。 */
-const ZONE_LAYOUTS = {
-  cathedral: {
-    label: '大教堂',
-    zones: [
-      { id: 'entrance', label: '入口', position: [0, 0, -12], radius: 6, influence: 0.9 },
-      { id: 'nave', label: '中殿', position: [0, 0, -1], radius: 8, influence: 1 },
-      { id: 'side_aisle', label: '侧廊', position: [4.6, 0, 1.5], radius: 5.5, influence: 0.8 },
-      { id: 'altar', label: '祭坛', position: [0, 0, 12], radius: 7, influence: 1 },
-    ],
-  },
-  tunnel: {
-    label: '地下隧道',
-    zones: [
-      { id: 'entrance', label: '隧道口', position: [0, 0, 14], radius: 5, influence: 0.9 },
-      { id: 'middle', label: '中段', position: [0, 0, 0], radius: 7, influence: 1 },
-      { id: 'deep', label: '深处', position: [0, 0, -16], radius: 7, influence: 1.15 },
-    ],
-  },
-  bathroom: {
-    label: '浴室',
-    zones: [
-      { id: 'center', label: '中间', position: [0, 0, 0], radius: 0.62, influence: 1 },
-      { id: 'tub', label: '浴缸边', position: [0, 0, -0.2], radius: 0.58, influence: 1 },
-    ],
-  },
-  bedroom: {
-    label: '小房间',
-    zones: [
-      { id: 'bed', label: '床边', position: [0.95, 0, -0.9], radius: 1.00, influence: 1 },
-      { id: 'door', label: '门边', position: [-1.3, 0, 1.55], radius: 0.90, influence: 1 },
-      { id: 'window', label: '窗边', position: [0, 0, 1.55], radius: 0.90, influence: 1 },
-    ],
-  },
-};
-
-/* 内置合成音乐的和弦表（A 小调系，pad 频率 + 钢琴音阶） */
-const CHORDS = [
-  { pad: [110.0, 164.81, 220.0, 261.63], notes: [261.63, 329.63, 392.0, 493.88, 587.33] },
-  { pad: [87.31, 130.81, 174.61, 220.0], notes: [220.0, 261.63, 329.63, 392.0, 493.88] },
-  { pad: [130.81, 196.0, 246.94, 329.63], notes: [261.63, 329.63, 392.0, 493.88, 587.33] },
-  { pad: [98.0, 146.83, 196.0, 246.94], notes: [196.0, 246.94, 293.66, 392.0, 493.88] },
-];
-
-const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-const clamp01$1 = (v) => {
-  const n = typeof v === 'number' ? v : parseFloat(v);
-  return clamp(Number.isFinite(n) ? n : 0, 0, 1);
-};
-
-/* ---------------------------------------------------------------- 工具 */
-
-async function fetchArrayBuffer(url, onProgress) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url} 返回 ${res.status}`);
-  const total = Number(res.headers.get('content-length')) || 0;
-  if (!res.body || !total || !onProgress) return res.arrayBuffer();
-  const reader = res.body.getReader();
-  const chunks = [];
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.length;
-    onProgress(received / total);
-  }
-  const out = new Uint8Array(received);
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.length;
-  }
-  return out.buffer;
-}
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const clamp01$1 = (v) => clamp(Number.isFinite(Number(v)) ? Number(v) : 0, 0, 1);
 
 async function fetchJson(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url} 返回 ${res.status}`);
-  return res.json();
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url} 返回 ${response.status}`);
+  return response.json();
 }
 
-/* 脉冲响应的总能量 Σh²。仅作为没有预计算增益时的兜底。 */
 function energyOf(buffer) {
-  let sum = 0;
+  let energy = 0;
   for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-    const data = buffer.getChannelData(ch);
-    for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+    for (const sample of buffer.getChannelData(ch)) energy += sample * sample;
   }
-  return sum;
+  return energy;
 }
 
-/* 切掉 IR 里的直达声。
- *
- * 为什么必须切：合成出来的 IR 在 preDelay 处有一个直达声脉冲，它本质上是
- * 一份「延迟了 12~75 ms 的原信号」。这条路径和 dryGain 并联，两路信号相位
- * 不同却内容相同，必出梳状滤波——听感是发闷、发空、有金属味，而且因为各
- * 分区 preDelay 不同，走动时梳齿位置还在移动。人耳把这种时变染色听成
- * 「声音在飘」，而不是「换了个房间」。
- *
- * 切掉之后湿声路径只剩反射与尾巴，和干声不再有相干成分，这才是标准的
- * 干湿混合：干声 = 声源本身，湿声 = 房间对它的响应。
- */
-function stripDirect(buffer, preDelaySec) {
-  const sr = buffer.sampleRate;
-  // 直达声是一段约 1.5 ms 的衰减脉冲，起点在 preDelay。多留 0.5 ms 余量，
-  // 但不超过第一条早期反射的典型到达时间（约 3 ms）。
-  const start = Math.max(0, Math.floor(preDelaySec * sr) - Math.floor(0.0005 * sr));
-  const end = Math.min(buffer.length, Math.floor(preDelaySec * sr) + Math.ceil(0.0022 * sr));
-  if (end <= start) return buffer;
-  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-    const data = buffer.getChannelData(ch);
-    for (let i = start; i < end; i++) data[i] = 0;
-  }
-  return buffer;
-}
-
-/* ---------------------------------------------------------------- 引擎 */
-
-async function createAudioEngine({ sceneId: initialSceneId = 'cathedral', onStatus = () => {}, zoneLayout = null } = {}) {
-  // sceneId 是可变的：切场景时整组换掉。参数本身不可赋值，单独存一份。
+async function createAudioEngine({ sceneId: initialSceneId = 'cathedral', onStatus = () => {}, zoneLayout = null, activate = false } = {}) {
   let sceneId = initialSceneId;
-  const emit = (type, message, extra) => {
-    try {
-      onStatus({ type, message, ...(extra || {}) });
-    } catch (err) {
-      console.warn('[audio] onStatus 回调异常', err);
-    }
-  };
-
-  const st = {
-    ready: false,
-    playing: false,
-    sceneId,
-    sourceName: '',
-    listener: [0, 0],
-    weights: {},
-    master: DEFAULT_MASTER,
-    wet: DEFAULT_WET,
-  };
-
-  let ctx = null; // 实时上下文：等用户手势才创建
-  let tempCtx = null; // 临时解码上下文：只用来 decodeAudioData
+  let ctx = null;
+  let externallySuspended = false; // 后台/暂停的许可由主程序统一仲裁
+  let tempCtx = null;
   let sourceBus = null;
   let dryGain = null;
   let masterGain = null;
+  let roomBus = null;
   let compressor = null;
   let wetGains = [];
-  let lastTargets = []; // 上次写入 wetGain 的目标值，用来避免逐帧重复排程
-  let irBuffers = {}; // zoneId -> AudioBuffer（切场景时整组换掉）
-  let irGain = {}; // zoneId -> 卷积增益估计
-  let wetComp = 1; // 湿声补偿系数（所有分区统一，保留分区之间的相对差异）
-  let zones = []; // 最终分区表（带实时 weight 字段）
+  let wetNodes = [];
+  let lastTargets = [];
+  let irBuffers = {};
+  let irGain = {};
+  let zones = [];
+  let zonesJson = null;
+  let packEntries = null;
   let disposed = false;
-  let starting = false; // 防止 play 重入
-  let zonesJson = null; // 缓存，切场景不必重新拉
-
-  // 播放状态
-  let demoBuffer = null;
-  let demoOffset = 0;
-  let demoFailed = false; // demo.wav 拉取失败标记（避免反复重试）
+  let starting = false;
   let userBuffer = null;
   let userName = '';
   let userOffset = 0;
-  let activeKind = null; // 'demo' | 'user'
-  let lastKind = null; // 停止前的音源类型：切文件时用来判断能否沿用位置
-  let activeNode = null; // 当前 AudioBufferSourceNode
-  let activeClock = 0; // ctx.currentTime 基准
-  let activeFrom = 0; // 起播时的缓冲偏移
+  let resumeAfterLoad = false;
+  let pendingAutoplay = false;
+  let activeNode = null;
+  let activeClock = 0;
+  let activeFrom = 0;
   let activeDuration = 0;
-  let activeLoop = false;
-  let synthOut = null;
-  let synthTimer = 0;
+  let roomMode = false;
+  let loadSerial = 0;
+  const st = { ready: false, playing: false, sceneId, sourceName: '', listener: [0, 0], weights: {}, master: DEFAULT_MASTER, wet: DEFAULT_WET };
 
-  /* ------------------------------------------------------------ 布局 */
-
-  function buildFallbackLayout(defs) {
-    const n = Math.max(1, defs.length);
-    const span = 16;
-    const step = n > 1 ? span / (n - 1) : 0;
-    return defs.map((d, i) => ({
-      id: d.name,
-      label: d.name,
-      position: [0, 0, -span / 2 + step * i],
-      radius: 6,
-      influence: 1,
-    }));
-  }
-
-  function resolveLayout(defs, layout, sceneKey) {
-    const preset = ZONE_LAYOUTS[sceneKey];
-    let list = (preset ? preset.zones : buildFallbackLayout(defs)).map((z) => ({ ...z }));
-    if (Array.isArray(layout)) {
-      for (const o of layout) {
-        if (!o || !o.id) continue;
-        const hit = list.find((z) => z.id === o.id);
-        if (hit) Object.assign(hit, o);
-        else {
-          list.push({
-            id: o.id,
-            label: o.label || o.id,
-            position: o.position || [0, 0, 0],
-            radius: o.radius ?? 6,
-            influence: o.influence ?? 1,
-          });
-        }
-      }
+  const emit = (type, message, extra = {}) => {
+    try { onStatus({ type, message, ...extra }); } catch (error) { console.warn('[audio] onStatus', error); }
+  };
+  const getTempContext = () => {
+    if (!tempCtx) {
+      const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      tempCtx = OC ? new OC(2, 1, 48000) : new (window.AudioContext || window.webkitAudioContext)();
     }
-    // 只保留 zones.json 里确实有脉冲响应的分区
-    return list.filter((z) => irBuffers[z.id]);
-  }
-
-  /* ------------------------------------------------------------ 上下文 */
-
-  function getTempContext() {
-    if (tempCtx) return tempCtx;
-    const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    if (OC) tempCtx = new OC(2, 1, 48000);
-    else tempCtx = new (window.AudioContext || window.webkitAudioContext)();
     return tempCtx;
-  }
-
-  async function decodeBuffer(bytes) {
+  };
+  const decodeBuffer = (bytes) => new Promise((resolve, reject) => {
     const target = ctx || getTempContext();
-    // iOS Safari 的 decodeAudioData 只支持老式回调签名，包一层 Promise
-    // 并做能力检测：现代浏览器直接走 Promise 形式。
-    if (target.decodeAudioData.length === 1 || !target.decodeAudioData.length) {
-      return target.decodeAudioData(bytes);
-    }
-    return new Promise((resolve, reject) => {
-      target.decodeAudioData(bytes, resolve, reject);
-    });
-  }
+    try {
+      const pending = target.decodeAudioData(bytes, resolve, reject);
+      if (pending?.then) pending.then(resolve, reject);
+    } catch (error) { reject(error); }
+  });
+  const lvlDry = (w) => Math.cos(clamp01$1(w) * Math.PI / 2);
+  const lvlWet = (w) => Math.sin(clamp01$1(w) * Math.PI / 2);
 
-  /* 创建实时上下文并搭好整条链路（必须在用户手势内调用） */
   function ensureContext() {
     if (disposed) throw new Error('音频引擎已释放');
     if (!ctx) {
@@ -45870,903 +47305,470 @@ async function createAudioEngine({ sceneId: initialSceneId = 'cathedral', onStat
       if (!AC) throw new Error('当前浏览器不支持 Web Audio API');
       ctx = new AC({ latencyHint: 'interactive' });
       buildGraph();
+      ctx.onstatechange = () => {
+        if (ctx.state === 'running' && pendingAutoplay && userBuffer && !st.playing) {
+          pendingAutoplay = false;
+          startBuffer(userBuffer, userOffset);
+          emit('play', `正在播放 ${userName}`);
+        }
+      };
     }
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    if (!externallySuspended && ctx.state === 'suspended') ctx.resume().catch(() => {});
     return ctx;
   }
 
   function buildGraph() {
     sourceBus = ctx.createGain();
-    sourceBus.gain.value = 1;
-
     dryGain = ctx.createGain();
-    dryGain.gain.value = lvlDry(st.wet);
-
     masterGain = ctx.createGain();
-    masterGain.gain.value = st.master;
-
+    roomBus = ctx.createGain();
     compressor = ctx.createDynamicsCompressor();
-    // 阈值别设太低：-14dB + 4:1 会把音乐持续压死，产生一种"沙沙"的
-    // 起伏感（用户听到的底噪有一部分来自这里，不只是 IR 的问题）。
-    // 改成只削峰、不压缩，动态保留下来。
+    dryGain.gain.value = lvlDry(st.wet);
+    masterGain.gain.value = st.master;
     compressor.threshold.value = -6;
     compressor.knee.value = 12;
     compressor.ratio.value = 2;
     compressor.attack.value = 0.006;
-    compressor.release.value = 0.20;
-
+    compressor.release.value = 0.2;
     sourceBus.connect(dryGain);
     dryGain.connect(masterGain);
-
-    // 湿声链路在 buildWetChain 里搭（切场景会整组重建）
-    if (zones.length) buildWetChain();
-
+    roomBus.connect(masterGain);
     masterGain.connect(compressor);
     compressor.connect(ctx.destination);
-    applyWeights(true);
+    if (zones.length) buildWetChain();
   }
 
-  /* ------------------------------------------------------------ 权重 */
-
-  function computeWeights() {
-    const [lx, lz] = st.listener;
-    const raw = zones.map((z) => {
-      const dx = lx - z.position[0];
-      const dz = lz - z.position[2];
-      const denom = dx * dx + dz * dz + z.radius * z.radius * 0.16;
-      return (z.influence * z.influence) / (denom || 1e-6);
-    });
-    const sum = raw.reduce((a, b) => a + b, 0);
-    const weights = {};
-    zones.forEach((z, i) => {
-      const w = sum > 0 ? raw[i] / sum : 1 / Math.max(1, zones.length);
-      weights[z.id] = w;
-      z.weight = w; // 同一份对象，HUD 直接读就能拿到实时权重
-    });
-    st.weights = weights;
-    applyWeights(false);
-  }
-
-  /* 把权重写进 wetGain：wetGain 同时承担「位置权重」与「湿声比例」 */
-  function applyWeights(force) {
+  function applyWeights(force = false) {
     if (!ctx || wetGains.length !== zones.length) return;
     const now = ctx.currentTime;
-    const wetLevel = lvlWet(st.wet);
-    zones.forEach((z, i) => {
-      const g = wetGains[i];
-      // per-zone 归一化 × 位置权重 × 干湿比例
-      const target = z.weight * wetLevel * (z.wetScale ?? wetComp);
-      // 用上次的目标值做比较：读 g.gain.value 拿到的是平滑后的当前值，会一直差一点点，
-      // 导致每帧都排一次 setTargetAtTime，自动化事件越积越多。
-      if (!force && Math.abs(lastTargets[i] - target) < 0.0008) return;
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      const target = roomMode ? 0 : (z.weight || 0) * lvlWet(st.wet) * z.wetScale;
+      if (!force && Math.abs(lastTargets[i] - target) < 0.0008) continue;
       lastTargets[i] = target;
-      g.gain.cancelScheduledValues(now);
-      g.gain.setTargetAtTime(target, now, WEIGHT_SMOOTH);
-    });
+      wetGains[i].gain.cancelScheduledValues(now);
+      wetGains[i].gain.setTargetAtTime(target, now, WEIGHT_SMOOTH);
+    }
   }
 
   function setListener(x, z) {
     st.listener[0] = Number.isFinite(+x) ? +x : 0;
     st.listener[1] = Number.isFinite(+z) ? +z : 0;
-    computeWeights();
+    const raw = zones.map((zone) => {
+      const dx = st.listener[0] - zone.position[0];
+      const dz = st.listener[1] - zone.position[2];
+      return zone.influence ** 2 / (dx * dx + dz * dz + zone.radius ** 2 * 0.16 || 1e-6);
+    });
+    const sum = raw.reduce((a, b) => a + b, 0);
+    st.weights = {};
+    for (let i = 0; i < zones.length; i++) {
+      zones[i].weight = sum > 0 ? raw[i] / sum : 1 / zones.length;
+      st.weights[zones[i].id] = zones[i].weight;
+    }
+    applyWeights();
   }
 
-  function setMaster(volume01) {
-    st.master = clamp01$1(volume01);
-    if (masterGain) masterGain.gain.setTargetAtTime(st.master, ctx.currentTime, 0.03);
-  }
-
-  // 等功率交叉：dry = cos(θ), wet = sin(θ)。线性交叉（1-wet / wet）在中点会让
-  // 总电平掉到 -3 dB 以下，听感是「拧大混响音乐就变小声」，容易被当成混响不够。
-  const lvlDry = (w) => Math.cos((clamp01$1(w) * Math.PI) / 2);
-  const lvlWet = (w) => Math.sin((clamp01$1(w) * Math.PI) / 2);
-
-  function setWet(wet01) {
-    st.wet = clamp01$1(wet01);
-    if (dryGain) dryGain.gain.setTargetAtTime(lvlDry(st.wet), ctx.currentTime, 0.05);
-    applyWeights(true);
-  }
-
-  /* ------------------------------------------------------------ 合成 fallback */
-
-  function scheduleChord(t0, index) {
-    const chord = CHORDS[index % CHORDS.length];
-    chord.pad.forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      osc.type = i % 2 ? 'triangle' : 'sine';
-      osc.frequency.value = freq;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(0.016, t0 + 2.5);
-      g.gain.setValueAtTime(0.016, t0 + CHORD_LEN - 2.5);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + CHORD_LEN);
-      osc.connect(g);
-      g.connect(synthOut);
-      osc.start(t0);
-      osc.stop(t0 + CHORD_LEN + 0.1);
+  function resolveLayout(defs, layout) {
+    if (!Array.isArray(layout)) throw new Error(`场景 ${sceneId} 缺少几何分区坐标`);
+    const byId = new Map(layout.map((z) => [z.id, z]));
+    return defs.map((def) => {
+      const actual = byId.get(def.name);
+      if (!actual) throw new Error(`场景 ${sceneId} 缺少分区 ${def.name}`);
+      return {
+        ...actual, id: def.name, label: actual.label || def.name,
+        rt60: def.rt60,
+        wetScale: Number.isFinite(def.wetGain) ? def.wetGain
+          : (irGain[def.name] > 0 ? 0.5 / Math.sqrt(Math.sqrt(irGain[def.name])) : 0),
+        weight: 0,
+      };
     });
   }
 
-  function scheduleNote(t0, freq, peak) {
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.value = freq;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(peak, t0 + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.4);
-    osc.connect(g);
-    g.connect(synthOut);
-    osc.start(t0);
-    osc.stop(t0 + 2.5);
-
-    const osc2 = ctx.createOscillator();
-    osc2.type = 'sine';
-    osc2.frequency.value = freq * 2; // 二次泛音
-    const g2 = ctx.createGain();
-    g2.gain.setValueAtTime(0.0001, t0);
-    g2.gain.exponentialRampToValueAtTime(peak * 0.25, t0 + 0.006);
-    g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.1);
-    osc2.connect(g2);
-    g2.connect(synthOut);
-    osc2.start(t0);
-    osc2.stop(t0 + 1.2);
-  }
-
-  function schedulePulse(t0, strong) {
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.value = 55;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(strong ? 0.028 : 0.016, t0 + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.5);
-    osc.connect(g);
-    g.connect(synthOut);
-    osc.start(t0);
-    osc.stop(t0 + 0.6);
-  }
-
-  /* 60 秒可循环的轻氛围音乐：和弦 pad + 每 4 秒一个钢琴音 + 每秒一次低频脉冲 */
-  function startSynth() {
-    stopSynth();
-    synthOut = ctx.createGain();
-    synthOut.gain.value = 1;
-    synthOut.connect(sourceBus);
-    const s = { nextChord: ctx.currentTime + 0.05, chord: 0, nextNote: ctx.currentTime + 0.1, step: 0, nextPulse: ctx.currentTime + 0.1, pulse: 0 };
-    // 排程器：提前 1.5 秒把音符挂上，标签页被节流也不会断音
-    const tick = () => {
-      if (!ctx || ctx.state !== 'running') return;
-      const horizon = ctx.currentTime + 1.5;
-      while (s.nextChord < horizon) {
-        scheduleChord(s.nextChord, s.chord);
-        s.chord = (s.chord + 1) % CHORDS.length;
-        s.nextChord += CHORD_LEN;
-      }
-      while (s.nextNote < horizon) {
-        const chord = CHORDS[s.chord % CHORDS.length];
-        const freq = chord.notes[(s.step * 3 + 1) % chord.notes.length];
-        scheduleNote(s.nextNote, freq, 0.1);
-        s.step += 1;
-        s.nextNote += 4;
-      }
-      while (s.nextPulse < horizon) {
-        schedulePulse(s.nextPulse, s.pulse % 4 === 0);
-        s.pulse += 1;
-        s.nextPulse += 1; // 60 BPM
-      }
-    };
-    tick(); // 立刻排首拍，不等第一次 interval
-    synthTimer = window.setInterval(tick, 250);
-  }
-
-  function stopSynth() {
-    if (synthTimer) {
-      window.clearInterval(synthTimer);
-      synthTimer = 0;
-    }
-    if (synthOut) {
-      try {
-        synthOut.disconnect();
-      } catch (err) {
-        /* 已断开 */
-      }
-      synthOut = null;
-    }
-  }
-
-  /* ------------------------------------------------------------ 播放控制 */
-
-  function elapsed() {
-    if (!activeKind || !ctx) return 0;
-    return ctx.currentTime - activeClock + activeFrom;
-  }
-
-  function saveOffset() {
-    const t = elapsed();
-    if (activeKind === 'demo') demoOffset = activeLoop ? t % Math.max(1, activeDuration) : Math.min(t, activeDuration);
-    else if (activeKind === 'user') userOffset = Math.min(t, activeDuration);
-  }
-
-  function stopCurrent() {
-    saveOffset();
-    if (activeNode) {
-      activeNode.onended = null;
-      try {
-        activeNode.stop();
-      } catch (err) {
-        /* 已经停了 */
-      }
-      try {
-        activeNode.disconnect();
-      } catch (err) {
-        /* 已断开 */
-      }
-      activeNode = null;
-    }
-    stopSynth();
-    if (activeKind) lastKind = activeKind;
-    activeKind = null;
-  }
-
-  function startBuffer(buffer, offset, loop, kind) {
-    stopCurrent();
-    const node = ctx.createBufferSource();
-    node.buffer = buffer;
-    node.loop = !!loop;
-    node.connect(sourceBus);
-    const from = clamp(offset, 0, Math.max(0, buffer.duration - 0.01));
-    node.start(0, from);
-    activeNode = node;
-    activeKind = kind;
-    activeFrom = from;
-    activeDuration = buffer.duration;
-    activeLoop = !!loop;
-    activeClock = ctx.currentTime;
-    node.onended = () => {
-      if (activeNode !== node) return;
-      activeNode = null;
-      activeKind = null;
-      st.playing = false;
-      if (kind === 'user') userOffset = 0;
-      else demoOffset = 0;
-      emit('ended', '播放结束');
-    };
-    st.playing = true;
-  }
-
-  function startSynthPlayback() {
-    stopCurrent();
-    startSynth();
-    activeKind = 'demo';
-    activeFrom = 0;
-    activeDuration = FALLBACK_LOOP;
-    activeLoop = true;
-    activeClock = ctx.currentTime;
-    st.playing = true;
-  }
-
-  async function ensureRunning() {
-    ensureContext();
-    if (ctx.state !== 'running') {
-      try {
-        await ctx.resume();
-      } catch (err) {
-        /* 仍未激活 */
-      }
-    }
-    if (ctx.state !== 'running') {
-      emit('error', '浏览器拦截了自动播放，请先点击页面再播放');
-      throw new Error('AudioContext 未运行，请先点击页面');
-    }
-  }
-
-  /* ------------------------------------------------------------ 二进制包 */
-
-  // 解析 pack.bin：magic + 条目表 + 连续数据区。返回 name -> ArrayBuffer 切片。
-  function parsePack(buffer) {
-    const bytes = new Uint8Array(buffer);
-    const magic = new TextDecoder().decode(bytes.subarray(0, 8));
-    if (magic !== PACK_MAGIC) throw new Error(`音频包格式不匹配（${magic}）`);
-    const view = new DataView(buffer);
-    const count = view.getUint32(8, true);
-    let cursor = 12;
-    const entries = [];
-    for (let i = 0; i < count; i++) {
-      const nameLen = view.getUint16(cursor, true); cursor += 2;
-      const name = new TextDecoder().decode(bytes.subarray(cursor, cursor + nameLen)); cursor += nameLen;
-      const offset = view.getUint32(cursor, true); cursor += 4;
-      const size = view.getUint32(cursor, true); cursor += 4;
-      entries.push({ name, offset, size });
-    }
-    const dataStart = cursor;
-    const out = {};
-    for (const e of entries) {
-      out[e.name] = buffer.slice(dataStart + e.offset, dataStart + e.offset + e.size);
-    }
-    return out;
-  }
-
-  let packEntries = null;
-  async function getPackEntries() {
-    if (packEntries) return packEntries;
-    emit('loading', '正在读取音频包…', { progress: 0 });
-    const buffer = await fetchArrayBuffer(PACK_URL$1, (p) => {
-      emit('loading', '正在读取音频包…', { progress: p });
-    });
-    packEntries = parsePack(buffer);
-    return packEntries;
-  }
-
-  async function loadDemoBuffer() {
-    if (demoBuffer) return demoBuffer;
-    if (demoFailed) return null; // 只试一次，失败就固定走合成 fallback
-    try {
-      emit('loading', '正在加载 demo 音乐…', { progress: 0 });
-      const pack = await getPackEntries();
-      const bytes = pack.demo;
-      if (!bytes) throw new Error('音频包里没有 demo');
-      demoBuffer = await decodeBuffer(bytes.slice(0));
-      emit('ready', 'demo 音乐已就绪', { progress: 1 });
-    } catch (err) {
-      demoBuffer = null;
-      demoFailed = true;
-      emit('error', `demo 音乐加载失败（${err.message}），改用内置合成音乐`);
-    }
-    return demoBuffer;
-  }
-
-  async function playDemo() {
-    if (!st.ready) throw new Error('音频尚未加载完成，无法播放 demo');
-    if (disposed) throw new Error('音频引擎已释放');
-    if (starting) return;
-    starting = true;
-    try {
-      await ensureRunning();
-      demoBuffer = demoBuffer || await loadDemoBuffer();
-      if (demoBuffer) {
-        st.sourceName = 'demo.wav';
-        startBuffer(demoBuffer, demoOffset, true, 'demo');
-      } else {
-        st.sourceName = 'demo（内置合成）';
-        startSynthPlayback();
-      }
-      emit('play', `正在播放 ${st.sourceName}`);
-    } finally {
-      starting = false;
-    }
-  }
-
-  function pauseDemo() {
-    if (activeKind !== 'demo') return;
-    pause();
-  }
-
-  async function loadUserFile(file) {
-    if (!file) throw new Error('没有收到文件');
-    if (disposed) throw new Error('音频引擎已释放');
-    const wasPlaying = st.playing;
-    if (wasPlaying) stopCurrent(); // stopCurrent 会把当前播放位置存进 userOffset / demoOffset
-    try {
-      emit('loading', `正在解码 ${file.name}…`, { kind: 'user', progress: 0 });
-      const bytes = await file.arrayBuffer();
-      const buffer = await decodeBuffer(bytes);
-      userBuffer = buffer;
-      userName = file.name;
-      st.sourceName = file.name;
-      // 切文件保留当前位置：旧位置落在新文件时长内就接着播，超了就从头
-      const prev = lastKind === 'user' ? userOffset : demoOffset;
-      const keep = prev < buffer.duration ? prev : 0;
-      userOffset = clamp(keep, 0, Math.max(0, buffer.duration - 0.01));
-      emit('ready', `已载入 ${file.name}（${buffer.duration.toFixed(1)} 秒）`, { kind: 'user', progress: 1 });
-      if (wasPlaying) {
-        startBuffer(userBuffer, userOffset, false, 'user');
-        emit('play', `正在播放 ${userName}`);
-      } else {
-        st.playing = false;
-      }
-    } catch (err) {
-      st.playing = false;
-      emit('error', `文件解码失败：${err.message}`);
-      throw err;
-    }
-  }
-
-  async function play() {
-    if (!st.ready) throw new Error('音频尚未加载完成，无法播放');
-    if (disposed) throw new Error('音频引擎已释放');
-    if (st.playing) return; // 防重入：已有音源在播就不重复起
-    if (starting) return;
-    starting = true;
-    try {
-      await ensureRunning();
-      if (userBuffer) {
-        startBuffer(userBuffer, userOffset, false, 'user');
-        emit('play', `正在播放 ${userName}`);
-      } else {
-        // 没有用户文件就播 demo（demo.wav 优先，取不到走内置合成）
-        demoBuffer = demoBuffer || (await loadDemoBuffer());
-        if (demoBuffer) {
-          st.sourceName = 'demo.wav';
-          startBuffer(demoBuffer, demoOffset, true, 'demo');
-        } else {
-          st.sourceName = 'demo（内置合成）';
-          startSynthPlayback();
-        }
-        emit('play', `正在播放 ${st.sourceName}`);
-      }
-    } finally {
-      starting = false;
-    }
-  }
-
-  function pause() {
-    if (!st.playing) return;
-    stopCurrent();
-    st.playing = false;
-    emit('pause', '已暂停');
-  }
-
-  function getState() {
-    return {
-      ready: st.ready,
-      playing: st.playing,
-      sceneId: st.sceneId,
-      sourceName: st.sourceName,
-      position: [st.listener[0], st.listener[1]],
-      weights: { ...st.weights },
-    };
-  }
-
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
-    stopCurrent();
-    st.playing = false;
-    for (const g of wetGains) {
-      try {
-        g.disconnect();
-      } catch (err) {
-        /* 已断开 */
-      }
-    }
-    wetGains = [];
-    for (const node of [sourceBus, dryGain, masterGain, compressor]) {
-      if (!node) continue;
-      try {
-        node.disconnect();
-      } catch (err) {
-        /* 已断开 */
-      }
-    }
-    if (ctx && ctx.state !== 'closed') {
-      try {
-        const p = ctx.close();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-      } catch (err) {
-        /* 忽略关闭异常 */
-      }
-    }
-    ctx = null;
-    if (tempCtx) {
-      try {
-        tempCtx.close?.();
-      } catch (err) {
-        /* 忽略 */
-      }
-      tempCtx = null;
-    }
-    st.ready = false;
-  }
-
-  const api = {
-    ready: false,
-    // 用 getter：zones 在加载完成后才填好，直接取值会永远拿到空数组
-    get zones() {
-      return zones;
-    },
-    /** 实时 AudioContext（环境声层需要共享它，避免开第二个硬上下文） */
-    getCtx() { return ctx; },
-    /** master 增益节点（环境声层挂到同一总线上，音量滑块一起管） */
-    getMasterGain() { return masterGain; },
-    setListener,
-    setMaster,
-    setWet,
-    /** 切场景：载入新场景的 IR 并重建卷积链，返回新的分区表 */
-    loadScene,
-    playDemo,
-    pauseDemo,
-    loadUserFile,
-    play,
-    pause,
-    getState,
-    dispose,
-  };
-
-  /* ------------------------------------------------------------ 加载 */
-
-  // 把某个场景的 IR 与分区表装进来。可以在运行中反复调用（切场景）。
-  // 会重建卷积器节点：旧节点必须先断开，否则会一直挂着吃 CPU。
-  async function loadScene(nextSceneId, layoutOverride) {
-    const target = nextSceneId || sceneId;
-    emit('loading', '正在读取分区配置…', { progress: 0 });
-    if (!zonesJson) zonesJson = await fetchJson(ZONES_URL);
-    const scene = zonesJson[target];
-    if (!scene) throw new Error(`zones.json 里没有场景「${target}」`);
-    const defs = Array.isArray(scene.zones) ? scene.zones : [];
-    if (!defs.length) throw new Error(`场景「${target}」没有分区`);
-    const layout = Array.isArray(layoutOverride) ? layoutOverride : zoneLayout;
-
-    const pack = await getPackEntries();
-    const total = defs.length;
-    const nextBuffers = {};
-    const nextGain = {};
-    for (let i = 0; i < total; i++) {
-      const def = defs[i];
-      emit('loading', `正在加载脉冲响应：${def.label || def.name}`, { progress: i / total });
-      const key = `${target}/${def.name}`;
-      const bytes = pack[key];
-      if (!bytes) throw new Error(`音频包里缺少 ${key}`);
-      // decodeAudioData detaches the input; hand it a private copy.
-      const buf = await decodeBuffer(bytes.slice(0));
-      // 切掉 IR 里的直达声，只留房间响应（原因见 stripDirect 注释）
-      stripDirect(buf, def.preDelay ?? 0);
-      nextBuffers[def.name] = buf;
-      nextGain[def.name] = energyOf(buf);
-    }
-
-    // 拆掉旧场景的卷积链
-    teardownWetChain();
-
-    irBuffers = nextBuffers;
-    irGain = nextGain;
-    sceneId = target;
-    st.sceneId = target;
-    zones = resolveLayout(defs, layout, target);
-    if (!zones.length) throw new Error('没有可用分区');
-    // 把 zones.json 里的声学参数（rt60 等）挂到分区对象上：
-    // HUD 的物理量显示要按权重混合 RT60，不能没有数据源。
-    for (const z of zones) {
-      const def = defs.find((d) => d.name === z.id);
-      if (def) z.rt60 = def.rt60;
-    }
-
-    // 每个分区的湿声增益。
-    //
-    // 首选 zones.json 里预计算的 wetGain：那是用 1 秒白噪声当探针、
-    // 频域卷进 IR 实测出来的卷积倍数（4.0-5.1），再取 WET_MIX/增益。
-    // 解析估算 sqrt(Σh²) 在这个量上偏高 32%，靠它归一化会让湿声大 1.3 倍。
-    //
-    // 逐分区而不是统一系数：四个位置的 IR 能量本来就有差异（实测
-    // side_aisle 3.97、nave 5.12，差 29%）。用统一系数的话，走到不同
-    // 位置总响度会跳——那不是「换了个房间」，是「音量被人拧了」。
-    // 分区之间的音色差异由 IR 的频响与包络给出，不该再靠电平表达。
-    const byName = Object.create(null);
-    for (const d of defs) byName[d.name] = d;
-    for (const z of zones) {
-      const def = byName[z.id];
-      if (def && Number.isFinite(def.wetGain)) {
-        z.wetScale = def.wetGain;
-      } else {
-        // 兜底：zones.json 里没有预计算值时，用 sqrt(总能量) 的 1/4 次方近似。
-        // 实测这条估算偏高 32%，但好过没有。
-        const e = irGain[z.id] || 0;
-        z.wetScale = e > 0 ? WET_MIX / Math.sqrt(Math.sqrt(e)) : 0;
-      }
-    }
-    wetComp = 1; // 不再使用全局系数
-
-    if (ctx) buildWetChain(); // 没有实时上下文时等 ensureContext 后再建
-    computeWeights();
-    st.ready = true;
-    api.ready = true;
-    emit('ready', `音频就绪：${zones.length} 个分区（${scene.label || target}）`, { progress: 1 });
-    return zones;
-  }
-
-  // 只拆湿声链路，保留 sourceBus / dryGain / masterGain / compressor
   function teardownWetChain() {
-    for (const g of wetGains) {
-      try { g.disconnect(); } catch (err) { /* 已断开 */ }
+    for (const node of wetNodes) {
+      if (node.disconnect) node.disconnect();
+      if (node.buffer) node.buffer = null;
     }
-    // convolver 节点没有单独保存引用，它们通过 sourceBus 连接，
-    // 断开 gain 后已无输出，交给 GC。
+    wetNodes = [];
     wetGains = [];
     lastTargets = [];
   }
 
   function buildWetChain() {
     wetGains = [];
+    wetNodes = [];
     lastTargets = zones.map(() => -1);
-    for (const z of zones) {
+    for (const zone of zones) {
       const conv = ctx.createConvolver();
-      conv.normalize = false; // 关键：默认 true 会把湿声压掉几十倍
-      conv.buffer = irBuffers[z.id];
-      const g = ctx.createGain();
-      g.gain.value = 0;
+      conv.normalize = false;
+      conv.buffer = irBuffers[zone.id];
+      // IR 已含逐频衰减；这里只做小幅展示音色差，不替代实际频谱。
+      const def = zonesJson?.[sceneId]?.zones?.find((d) => d.name === zone.id);
+      const hf = def?.hfRatio;
+      const shelf = ctx.createBiquadFilter();
+      shelf.type = 'highshelf';
+      shelf.frequency.value = 2000;
+      shelf.gain.value = Number.isFinite(hf) ? clamp((hf - 0.8) * 8, -3, 3) : 0;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
       sourceBus.connect(conv);
-      conv.connect(g);
-      g.connect(masterGain);
-      wetGains.push(g);
+      conv.connect(shelf);
+      shelf.connect(gain);
+      gain.connect(roomBus);
+      wetGains.push(gain);
+      wetNodes.push(conv, shelf, gain);
     }
+    applyWeights(true);
   }
 
-  try {
-    await loadScene(sceneId, zoneLayout);
-  } catch (err) {
-    st.ready = false;
-    api.ready = false;
-    emit('error', `音频加载失败：${err.message}`);
+  async function getPackEntries() {
+    if (!packEntries) {
+      emit('loading', '正在读取音频包…', { progress: 0 });
+      packEntries = await loadAudioPack((progress) => emit('loading', '正在读取音频包…', { progress }));
+    }
+    return packEntries;
   }
 
+  async function loadScene(nextSceneId, layoutOverride = zoneLayout) {
+    const serial = ++loadSerial;
+    const target = nextSceneId || sceneId;
+    resumeAfterLoad = st.playing;
+    teardownWetChain();
+    if (st.playing) stopCurrent();
+    emit('loading', '正在读取分区配置…', { progress: 0 });
+    zonesJson ||= await fetchJson(ZONES_URL);
+    const scene = zonesJson[target];
+    if (!scene?.zones?.length) throw new Error(`zones.json 里没有场景「${target}」`);
+    const pack = await getPackEntries();
+    const nextBuffers = {};
+    const nextGain = {};
+    for (const def of scene.zones) {
+      const key = `${target}/${def.name}`;
+      if (!pack[key]) throw new Error(`音频包里缺少 ${key}`);
+      if (serial !== loadSerial || disposed) return [];
+      const buffer = await decodeBuffer(pack[key].slice(0));
+      nextBuffers[def.name] = buffer;
+      nextGain[def.name] = energyOf(buffer);
+    }
+    if (serial !== loadSerial || disposed) return [];
+    teardownWetChain();
+    irBuffers = nextBuffers;
+    irGain = nextGain;
+    sceneId = target;
+    st.sceneId = target;
+    zones = resolveLayout(scene.zones, layoutOverride);
+    if (ctx) buildWetChain();
+    setListener(st.listener[0], st.listener[1]);
+    st.ready = true;
+    api.ready = true;
+    emit('ready', `音频就绪：${zones.length} 个分区（${scene.label || target}）`, { progress: 1 });
+    if (resumeAfterLoad && userBuffer && ctx?.state === 'running') {
+      startBuffer(userBuffer, userOffset);
+      emit('play', `正在播放 ${userName}`);
+    }
+    resumeAfterLoad = false;
+    return zones;
+  }
+
+  function saveOffset() {
+    if (activeNode) userOffset = Math.min(ctx.currentTime - activeClock + activeFrom, activeDuration);
+  }
+
+  function stopCurrent() {
+    saveOffset();
+    if (activeNode) {
+      activeNode.onended = null;
+      try { activeNode.stop(); } catch { /* Already stopped. */ }
+      activeNode.disconnect();
+      activeNode = null;
+    }
+    st.playing = false;
+  }
+
+  function startBuffer(buffer, offset) {
+    stopCurrent();
+    const node = ctx.createBufferSource();
+    node.buffer = buffer;
+    node.connect(sourceBus);
+    activeFrom = clamp(offset, 0, Math.max(0, buffer.duration - 0.01));
+    node.start(0, activeFrom);
+    activeNode = node;
+    activeDuration = buffer.duration;
+    activeClock = ctx.currentTime;
+    node.onended = () => {
+      if (activeNode !== node) return;
+      activeNode = null;
+      st.playing = false;
+      userOffset = 0;
+      emit('ended', '播放结束');
+    };
+    st.playing = true;
+  }
+
+  async function play() {
+    if (!st.ready || disposed || starting) return false;
+    if (st.playing) return true;
+    if (!userBuffer) {
+      emit('error', '请先上传一首音乐，再开始空间混响体验');
+      return false;
+    }
+    starting = true;
+    try {
+      ensureContext();
+      await ctx.resume();
+      pendingAutoplay = false;
+      if (ctx.state !== 'running') throw new Error('音频尚未激活，请再次点击播放');
+      if (userOffset >= userBuffer.duration) userOffset = 0;
+      startBuffer(userBuffer, userOffset);
+      st.sourceName = userName;
+      emit('play', `正在播放 ${userName}`);
+      return true;
+    } finally { starting = false; }
+  }
+
+  function pause() {
+    if (!st.playing) return;
+    resumeAfterLoad = false;
+    stopCurrent();
+    pendingAutoplay = false;
+    emit('pause', '已暂停');
+  }
+
+  async function loadUserFile(file) {
+    if (!file || disposed) throw new Error('没有收到音频文件');
+    const wasPlaying = st.playing;
+    if (wasPlaying) stopCurrent();
+    emit('loading', `正在解码 ${file.name}…`, { kind: 'user', progress: 0 });
+    const buffer = await decodeBuffer(await file.arrayBuffer());
+    userBuffer = buffer;
+    userName = file.name;
+    st.sourceName = file.name;
+    userOffset = 0;
+    emit('ready', `已载入 ${file.name}（${buffer.duration.toFixed(1)} 秒）`, { kind: 'user', progress: 1 });
+    if (wasPlaying) await play();
+  }
+
+  function setRoomMode(on) {
+    roomMode = !!on;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    dryGain.gain.setTargetAtTime(roomMode ? 0 : lvlDry(st.wet), now, 0.04);
+    applyWeights(true);
+  }
+
+  const api = {
+    ready: false,
+    get zones() { return zones; },
+    getCtx() { return ctx; },
+    getMasterGain() { return masterGain; },
+    getSourceBus() { return sourceBus; },
+    getSourceChannels() { return userBuffer?.numberOfChannels || 1; },
+    ensureContext,
+    async setContextActive(value) {
+      externallySuspended = !value;
+      if (!ctx || ctx.state === 'closed') return;
+      if (value) await ctx.resume();
+      else await ctx.suspend();
+    },
+    setListener,
+    setMaster(v) {
+      st.master = clamp01$1(v);
+      if (masterGain) masterGain.gain.setTargetAtTime(st.master, ctx.currentTime, 0.03);
+    },
+    setWet(v) {
+      st.wet = clamp01$1(v);
+      if (dryGain) dryGain.gain.setTargetAtTime(roomMode ? 0 : lvlDry(st.wet), ctx.currentTime, 0.05);
+      applyWeights(true);
+    },
+    setRoomMode,
+    getRoomIRs() { return zones.map((z) => ({ zoneId: z.id, buffer: irBuffers[z.id], wetGain: z.wetScale })); },
+    loadScene,
+    loadUserFile,
+    play,
+    pause,
+    getState() {
+      return { ...st, position: [...st.listener], weights: { ...st.weights }, hasUserTrack: !!userBuffer, roomMode };
+    },
+    dispose() {
+      disposed = true;
+      loadSerial++;
+      stopCurrent();
+      teardownWetChain();
+      for (const node of [sourceBus, dryGain, roomBus, masterGain, compressor]) node?.disconnect();
+      if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {});
+      if (tempCtx && tempCtx.state !== 'closed') tempCtx.close?.().catch?.(() => {});
+      ctx = tempCtx = null;
+      st.ready = api.ready = false;
+    },
+  };
+
+  // 在「进入」按钮的同步手势内建立 AudioContext，后续只做网络/解码。
+  if (activate) ensureContext();
+  try { await loadScene(sceneId, zoneLayout); }
+  catch (error) {
+    st.ready = api.ready = false;
+    emit('error', `音频加载失败：${error.message}`);
+  }
   return api;
 }
 
 /* 音效空间 · 环境声层（空间化 ambience）
- *
- * 给接线代理的三行接口摘要：
- *   const amb = await createAmbience({ getListenerPos, getMasterGain, getCtx, onStatus });
- *   await amb.loadScene(sceneId, ambienceDefs);  amb.setRoomIR(buffer);  amb.setListener(x,y,z);
- *   amb.stopAll() / amb.dispose()  // dispose = stopAll + 断开发送链
- *
- * 信号链路（每个环境源一条）：
- *   BufferSource(loop) → sourceGain(=def.gain) → PannerNode(HRTF)
- *     ┬→ sendGain(=1) → masterGain            （干声：距离衰减由 panner 自己做）
- *     └→ roomSend(=0.18×def.gain) → convolver → masterGain
- *                                          ↑ IR 由外部 setRoomIR(zoneId, buffer) 注入
- *
- * 说明：
- * - panner 用 'inverse' + rolloff 1.2：比默认 'linear' 衰减更快，走远一点
- *   声源就明显淡出，符合「点状环境声」的直觉；maxDistance 只在 inverse 下
- *   不截断增益，仅作为 rolloff 曲线的尺度参数（refDistance=1 时曲线在
- *   d=maxDistance 处约 -21dB，够安静了）。
- * - roomSend 不经过 panner：混响不应随声源方位转动（房间对每个方向一视
- *   同仁），只随声源响度走，所以从 panner 之后的信号取、电平按 def.gain 缩放。
- * - 一切故障只走 onStatus，绝不向上抛：环境声是装饰层，挂了不能拖垮音乐。
+ * BufferSource → sourceGain → PannerNode(HRTF) ├→ master
+ *                                               └→ 分区 roomSend → ConvolverNode → master
+ * 所有环境声共用音乐的 AudioContext、主音量与后台播放许可。
  */
 
-/* 素材从 pack.dat 的 amb/<名字> 条目取，不直接 fetch wav——
- * .wav 请求会被浏览器的下载管理器（IDM/迅雷）拦成下载任务，
- * .dat 不会（engine.js 同款经验）。包格式与 scripts/pack_audio.py 一致。 */
-const PACK_URL = 'audio/pack.dat';
-const ROOM_SEND_LEVEL = 0.18; // roomSend 相对 def.gain 的比例（见顶部链路图）
+const ROOM_SEND_LEVEL = 0.18;
+const loadedBuffers = new Map();
 
-/* 解析 pack.dat：magic 8 字节 + 条目数 + 目录表 + 连续数据区。
- * 与 engine.js 的 parsePack 同一份格式，各自独立实现以免互相依赖。 */
-function parsePack(buffer) {
-  const bytes = new Uint8Array(buffer);
-  const magic = new TextDecoder().decode(bytes.subarray(0, 8));
-  if (magic !== 'RIRPKG01') throw new Error(`音频包格式不匹配（${magic}）`);
-  const view = new DataView(buffer);
-  const count = view.getUint32(8, true);
-  let cursor = 12;
-  const out = {};
-  for (let i = 0; i < count; i++) {
-    const nameLen = view.getUint16(cursor, true); cursor += 2;
-    const name = new TextDecoder().decode(bytes.subarray(cursor, cursor + nameLen)); cursor += nameLen;
-    const offset = view.getUint32(cursor, true); cursor += 4;
-    const size = view.getUint32(cursor, true); cursor += 4;
-    out[name] = buffer.slice(12 + offset, 12 + offset + size);
-  }
-  return out;
+function setPosition(node, position, time = 0) {
+  const [x, y, z] = position;
+  if (node.positionX) {
+    node.positionX.setTargetAtTime(x, time, 0.04);
+    node.positionY.setTargetAtTime(y, time, 0.04);
+    node.positionZ.setTargetAtTime(z, time, 0.04);
+  } else node.setPosition(x, y, z);
 }
 
-let packCache = null;
-async function loadPackEntry(name) {
-  if (!packCache) {
-    const res = await fetch(PACK_URL);
-    if (!res.ok) throw new Error(`${PACK_URL} 返回 ${res.status}`);
-    packCache = parsePack(await res.arrayBuffer());
-  }
-  const bytes = packCache['amb/' + name];
-  if (!bytes) throw new Error(`音频包里没有 amb/${name}`);
-  return bytes;
-}
-
-function createAmbience({ getListenerPos = null, getMasterGain = null, getCtx = null, onStatus = () => {} } = {}) {
-  const emit = (type, message) => {
-    try {
-      onStatus({ type, message });
-    } catch (err) {
-      console.warn('[ambience] onStatus 回调异常', err);
-    }
-  };
-
-  /** 当前场景的全部活动源：{ def, source, sourceGain, panner, sendGain, roomSend, convolver } */
+function createAmbience({ getMasterGain, getCtx, onStatus = () => {} } = {}) {
   let sources = [];
-  /** 专用房间卷积器（整个模块共享一个，IR 由 setRoomIR 注入） */
-  let roomConvolver = null;
+  let convolvers = [];
+  let roomSends = [];
+  let currentScene = '';
+  let playing = false;
+  let pending = false;
+  let loadSerial = 0;
   let disposed = false;
 
-  function getAudioCtx() {
-    if (typeof getCtx === 'function') {
-      const c = getCtx();
-      if (c) return c;
-    }
-    throw new Error('环境声尚未拿到 AudioContext（getCtx 未就绪）');
+  async function decode(name) {
+    const ctx = getCtx?.();
+    const key = `amb/${name}`;
+    const hit = loadedBuffers.get(key);
+    if (hit?.ctx === ctx) return hit.buffer;
+    const pack = await loadAudioPack();
+    if (!pack[key]) throw new Error(`音频包缺少 ${key}`);
+    const buffer = await ctx.decodeAudioData(pack[key].slice(0));
+    loadedBuffers.set(key, { ctx, buffer });
+    return buffer;
   }
 
-  function getMaster() {
-    const g = typeof getMasterGain === 'function' ? getMasterGain() : null;
-    if (!g) throw new Error('环境声尚未拿到 masterGain');
-    return g;
-  }
-
-  /* ------------------------------------------------------------ 加载 */
-
-  async function fetchAndDecode(name) {
-    const ctx = getAudioCtx();
-    const bytes = await loadPackEntry(name);
-    return ctx.decodeAudioData(bytes.slice(0)); // decodeAudioData 会 detach 输入，传私有副本
-  }
-
-  /* ------------------------------------------------------------ 场景装配 */
-
-  async function loadScene(sceneId, ambienceDefs) {
+  async function loadScene(sceneId, ambienceDefs, roomIRs = []) {
+    const serial = ++loadSerial;
+    pending = true;
     stopAll();
-    sources = [];
-    const defs = Array.isArray(ambienceDefs) ? ambienceDefs : [];
-    if (!defs.length) return;
+    currentScene = sceneId;
+    const defs = (Array.isArray(ambienceDefs) ? ambienceDefs : []).filter(
+      (def) => typeof def?.audio === 'string' && /^[A-Za-z0-9_-]+\.wav$/.test(def.audio),
+    );
+    const ctx = getCtx?.();
+    const master = getMasterGain?.();
+    if (!defs.length || !ctx || !master || disposed) { pending = false; return 0; }
 
-    let ctx;
-    let master;
-    try {
-      ctx = getAudioCtx();
-      master = getMaster();
-    } catch (err) {
-      emit('error', `环境声跳过：${err.message}`);
-      return;
-    }
-
-    // 房间卷积器：整场景共用，IR 没注入前 roomSend 静音（convolver.buffer=null
-    // 时输出静音，但保险起见把 roomSend 增益也设 0，见下方 per-source）
-    if (!roomConvolver) {
-      roomConvolver = ctx.createConvolver();
-      roomConvolver.normalize = false; // 同 engine：normalize=true 会把湿声压掉几十倍
-      roomConvolver.connect(master);
+    for (const ir of roomIRs) {
+      if (!ir?.buffer || !Number.isFinite(ir.wetGain)) continue;
+      const convolver = ctx.createConvolver();
+      convolver.normalize = false;
+      convolver.buffer = ir.buffer;
+      const send = ctx.createGain();
+      send.gain.value = 0;
+      convolver.connect(send);
+      send.connect(master);
+      convolvers.push({ convolver, zoneId: ir.zoneId });
+      roomSends.push({ send, zoneId: ir.zoneId, wetGain: ir.wetGain });
     }
 
     for (const def of defs) {
-      if (!def || typeof def.audio !== 'string') continue;
-      // TODO: 'synth:xxx' 程序合成环境源由后续版本实现，本版本直接跳过
-      if (def.audio.startsWith('synth:')) continue;
-      // 只认裸文件名（无扩展名），防路径穿越
-      if (!/^[A-Za-z0-9_-]+$/.test(def.audio)) continue;
       try {
-        const buffer = await fetchAndDecode(def.audio);
-        buildSource(ctx, master, def, buffer);
-      } catch (err) {
-        // 单个源失败只跳过它自己：环境声缺一个铃铛不该拖垮整层
-        emit('error', `环境声「${def.id || def.audio}」加载失败，已跳过（${err.message}）`);
+        const buffer = await decode(def.audio);
+        if (serial !== loadSerial || disposed || ctx.state === 'closed') { pending = false; return 0; }
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = def.loop !== false;
+        const sourceGain = ctx.createGain();
+        sourceGain.gain.value = playing ? Math.max(0, Number.isFinite(def.gain) ? def.gain : 1) : 0;
+        const panner = ctx.createPanner();
+        panner.panningModel = 'HRTF';
+        panner.distanceModel = 'inverse';
+        panner.refDistance = 1;
+        panner.maxDistance = Number.isFinite(def.maxDistance) ? def.maxDistance : 20;
+        panner.rolloffFactor = 1.2;
+        setPosition(panner, def.position || [0, 0, 0]);
+        source.connect(sourceGain);
+        sourceGain.connect(panner);
+        panner.connect(master);
+        for (const { convolver } of convolvers) panner.connect(convolver);
+        source.start();
+        // AudioContext 的挂起/恢复由主程序统一控制。
+        sources.push({ def, source, sourceGain, panner });
+      } catch (error) {
+        console.warn(`[ambience] ${def.id} 加载失败`, error.message);
       }
     }
-    emit('ready', `环境声就绪：${sources.length}/${defs.length} 个源（场景 ${sceneId}）`);
-
-    /* 建立单源链路：BufferSource → sourceGain → panner → master
-     *                                  └→ roomSend → 共享 convolver */
-    function buildSource(ctx, master, def, buffer) {
-      const pos = Array.isArray(def.position) ? def.position : [0, 0, 0];
-      const gain = Number.isFinite(def.gain) ? Math.max(0, def.gain) : 1;
-
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.loop = def.loop !== false; // 环境声默认循环
-
-      const sourceGain = ctx.createGain();
-      sourceGain.gain.value = gain;
-
-      const panner = ctx.createPanner();
-      panner.panningModel = 'HRTF';
-      panner.distanceModel = 'inverse';
-      panner.refDistance = 1;
-      panner.maxDistance = Number.isFinite(def.maxDistance) ? def.maxDistance : 20;
-      panner.rolloffFactor = 1.2;
-      setPannerPosition(panner, pos);
-
-      const sendGain = ctx.createGain();
-      sendGain.gain.value = 1;
-
-      // 房间湿声电平按 def.gain 等比缩：小声的源不该有大房间回响
-      const roomSend = ctx.createGain();
-      roomSend.gain.value = roomConvolver.buffer ? ROOM_SEND_LEVEL * gain : 0;
-
-      source.connect(sourceGain);
-      sourceGain.connect(panner);
-      panner.connect(sendGain);
-      sendGain.connect(master);
-      sourceGain.connect(roomSend); // 取 panner 前的信号：混响不随方位转（见顶部）
-      roomSend.connect(roomConvolver);
-
-      source.start();
-      sources.push({ def, source, sourceGain, panner, sendGain, roomSend });
+    if (sources.length !== defs.length) {
+      onStatus({ type: 'error', message: `${sources.length}/${defs.length} 个环境声已载入，请查看加载日志` });
     }
+    pending = false;
+    return sources.length;
   }
-
-  /* 兼容写法：新浏览器用 AudioParam，旧 Safari 只有 setPosition */
-  function setPannerPosition(panner, pos) {
-    const [x, y, z] = pos;
-    if (panner.positionX) {
-      panner.positionX.value = x || 0;
-      panner.positionY.value = y || 0;
-      panner.positionZ.value = z || 0;
-    } else {
-      panner.setPosition(x || 0, y || 0, z || 0);
-    }
-  }
-
-  /* ------------------------------------------------------------ 对外控制 */
 
   function setListener(x, y, z) {
-    try {
-      const ctx = getAudioCtx();
-      const l = ctx.listener;
-      if (l.positionX) {
-        l.positionX.value = x || 0;
-        l.positionY.value = y || 0;
-        l.positionZ.value = z || 0;
-      } else {
-        l.setPosition(x || 0, y || 0, z || 0);
-      }
-      // 前向/上向向量保持默认（-Z 朝前，+Y 朝上）：场景用 yaw 转相机，
-      // 这里的朝向由接线方另行调用 setOrientation 扩展，本层不替它决定
-    } catch (err) {
-      emit('error', `环境声 setListener 失败：${err.message}`);
+    const ctx = getCtx?.();
+    if (!ctx || ctx.state === 'closed') return;
+    setPosition(ctx.listener, [x, y, z], ctx.currentTime);
+  }
+
+  function update(weights) {
+    for (const { send, zoneId, wetGain } of roomSends) {
+      send.gain.setTargetAtTime(ROOM_SEND_LEVEL * (weights?.[zoneId] || 0) * wetGain, getCtx().currentTime, 0.08);
     }
   }
 
-  function setRoomIR(buffer) {
-    try {
-      if (!roomConvolver) return; // 场景还没装配，等 loadScene 建好再用
-      roomConvolver.buffer = buffer || null;
-      // IR 到位后把已存在的 roomSend 从静音推到工作电平；buffer 置空则静音
-      for (const s of sources) {
-        s.roomSend.gain.value = buffer ? ROOM_SEND_LEVEL * s.sourceGain.gain.value : 0;
-      }
-    } catch (err) {
-      emit('error', `环境声 setRoomIR 失败：${err.message}`);
-    }
-  }
-
-  /* 停全部源并清空登记。主动 disconnect 能立刻释放 panner 的 HRTF 池
-   * （每个 panner 首次渲染要分配卷积核，不小）。 */
   function stopAll() {
     for (const s of sources) {
-      try { s.source.onended = null; s.source.stop(); } catch (err) { /* 已经停了 */ }
-      for (const node of [s.source, s.sourceGain, s.panner, s.sendGain, s.roomSend]) {
-        try { node.disconnect(); } catch (err) { /* 已断开 */ }
+      try { s.source.onended = null; s.source.stop(); } catch { /* Already stopped. */ }
+      for (const node of [s.source, s.sourceGain, s.panner]) {
+        try { node.disconnect(); } catch { /* Already disconnected. */ }
       }
     }
     sources = [];
-  }
-
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
-    stopAll();
-    if (roomConvolver) {
-      try {
-        roomConvolver.disconnect();
-      } catch (err) {
-        /* 已断开 */
-      }
-      roomConvolver = null;
+    for (const { convolver } of convolvers) {
+      convolver.disconnect();
+      convolver.buffer = null;
     }
-  }
-
-  /* getListenerPos 是接线方给的位置查询（每帧），这里不主动轮询：
-   * 接线方每帧拿到位置后调 setListener 转发即可。此处仅在工厂里校验它可调，
-   * 避免接线方传了个非函数还以为环境声在工作。 */
-  if (getListenerPos && typeof getListenerPos !== 'function') {
-    emit('error', '环境声配置错误：getListenerPos 不是函数，位置追踪将不生效');
+    for (const { send } of roomSends) send.disconnect();
+    convolvers = [];
+    roomSends = [];
   }
 
   return {
     loadScene,
     setListener,
-    setRoomIR,
+    update,
+    async setPlaying(value) {
+      playing = !!value;
+      for (const source of sources) {
+        source.sourceGain.gain.setTargetAtTime(playing ? Math.max(0, source.def.gain ?? 1) : 0, getCtx().currentTime, 0.04);
+      }
+    },
     stopAll,
-    dispose,
-    getCtx: getAudioCtx,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      loadSerial++;
+      stopAll();
+      loadedBuffers.clear();
+    },
+    inspect() {
+      return {
+        scene: currentScene,
+        activeSources: sources.map((s) => s.def.id),
+        sourceGains: sources.map((s) => ({ id: s.def.id, gain: s.sourceGain.gain.value })),
+        wetZones: convolvers.map((c) => c.zoneId),
+        playing,
+      pending,
+        contextState: getCtx?.()?.state || 'unavailable',
+      };
+    },
   };
 }
 
@@ -46913,18 +47915,144 @@ function createHUD(root, callbacks = {}) {
     if (e.code === 'Escape') toggleSceneMenu(false);
   });
 
-  topRight.append(sceneBtn, helpBtn, fsBtn);
+  // ---------- 环绕面板（8D）----------
+  // 星环厅的主角控件：开关 + 速度 + 路径 + 双源。
+  // 任意场景可用（音源绕「听者」飞），但只有星环厅给它发光小球。
+  const orbitPanel = el('div', 'hud-panel hud-panel--orbit');
+  const orbitHead = el('div', 'hud-orbit-head');
+  const orbitToggle = el('button', 'hud-btn hud-orbit-toggle', '环绕');
+  orbitToggle.type = 'button';
+  orbitToggle.setAttribute('aria-label', '开关 8D 环绕');
+  orbitToggle.title = '8D 环绕 (O)';
+  orbitHead.append(orbitToggle, el('span', 'hud-orbit-badge', '8D'));
+
+  const orbitBody = el('div', 'hud-orbit-body');
+  const speedLabel = el('div', 'hud-orbit-row');
+  speedLabel.append(el('span', 'hud-orbit-name', '速度'));
+  const speedInput = el('input', 'hud-orbit-speed');
+  speedInput.type = 'range';
+  speedInput.min = '0.05';
+  speedInput.max = '1.2';
+  speedInput.step = '0.05';
+  speedInput.value = '0.35';
+  speedLabel.append(speedInput);
+
+  const pathRow = el('div', 'hud-orbit-row');
+  pathRow.append(el('span', 'hud-orbit-name', '路径'));
+  const pathCircle = el('button', 'hud-btn hud-orbit-path is-active', '圆圈');
+  pathCircle.type = 'button';
+  const pathLiss = el('button', 'hud-btn hud-orbit-path', '8字');
+  pathLiss.type = 'button';
+  pathRow.append(pathCircle, pathLiss);
+
+  const dualRow = el('div', 'hud-orbit-row');
+  dualRow.append(el('span', 'hud-orbit-name', '双声道对转'));
+  const dualToggle = el('button', 'hud-btn hud-orbit-dual', '关');
+  dualToggle.type = 'button';
+  dualRow.append(dualToggle);
+
+  orbitBody.append(speedLabel, pathRow, dualRow);
+  orbitPanel.append(orbitHead, orbitBody);
+  orbitBody.hidden = true;   // 点「环绕」才展开
+  orbitPanel.hidden = true;  // 只有星环厅显示（setOrbitScene 控制）
+
+  let orbitOn = false;
+  // 环绕面板只在星环厅展开：其他场景音源没挂飞行路径，控件出来是死的。
+  // hud.setScene 时联动收起/恢复。
+  const setOrbitScene = (sceneId) => {
+    orbitPanel.hidden = sceneId !== 'ring';
+    if (sceneId !== 'ring' && orbitOn) {
+      setOrbitUI(false);
+      if (typeof cb.onOrbitToggle === 'function') cb.onOrbitToggle(false);
+    }
+  };
+  const setOrbitUI = (on) => {
+    orbitOn = !!on;
+    orbitToggle.classList.toggle('is-active', orbitOn);
+    orbitToggle.textContent = orbitOn ? '环绕中' : '环绕';
+    orbitBody.hidden = !orbitOn;
+  };
+  on(orbitToggle, 'click', (e) => {
+    e.currentTarget.blur();
+    const next = !orbitOn;
+    setOrbitUI(next);
+    if (typeof cb.onOrbitToggle === 'function') cb.onOrbitToggle(next);
+  });
+  on(speedInput, 'input', () => {
+    if (typeof cb.onOrbitSpeed === 'function') cb.onOrbitSpeed(Number(speedInput.value));
+  });
+  const setPathUI = (mode) => {
+    pathCircle.classList.toggle('is-active', mode === 'circle');
+    pathLiss.classList.toggle('is-active', mode === 'lissajous');
+  };
+  on(pathCircle, 'click', () => { setPathUI('circle'); if (typeof cb.onOrbitPath === 'function') cb.onOrbitPath('circle'); });
+  on(pathLiss, 'click', () => { setPathUI('lissajous'); if (typeof cb.onOrbitPath === 'function') cb.onOrbitPath('lissajous'); });
+  on(dualToggle, 'click', () => {
+    const next = dualToggle.textContent === '关';
+    dualToggle.textContent = next ? '开' : '关';
+    dualToggle.classList.toggle('is-active', next);
+    if (typeof cb.onOrbitDual === 'function') cb.onOrbitDual(next);
+  });
+
+  // 后台播放许可：默认关。切后台/切窗口自动暂停，手动开了才后台播
+  const bgBtn = el('button', 'hud-btn hud-bg-btn', '后台播放:关');
+  bgBtn.type = 'button';
+  bgBtn.setAttribute('aria-label', '后台播放许可');
+  bgBtn.title = '允许切到别的窗口/后台时继续播放';
+  let bgOn = false;
+  on(bgBtn, 'click', (e) => {
+    e.currentTarget.blur();
+    bgOn = !bgOn;
+    bgBtn.textContent = bgOn ? '后台播放:开' : '后台播放:关';
+    bgBtn.classList.toggle('is-active', bgOn);
+    if (typeof cb.onBgPlayToggle === 'function') cb.onBgPlayToggle(bgOn);
+  });
+
+  // 声束可视化：独立开关（所有场景可用）+ 长面板滑杆
+  const visBtn = el('button', 'hud-btn hud-vis-btn', '声束');
+  visBtn.type = 'button';
+  visBtn.setAttribute('aria-label', '声音路径可视化');
+  visBtn.title = '声音路径可视化';
+
+  const visPanel = el('div', 'hud-panel hud-panel--vis');
+  const visRow = el('div', 'hud-orbit-row');
+  visRow.append(el('span', 'hud-orbit-name', '透明度'));
+  const visOpacity = el('input', 'hud-orbit-speed');
+  visOpacity.type = 'range';
+  visOpacity.min = '0.02';
+  visOpacity.max = '0.8';
+  visOpacity.step = '0.02';
+  visOpacity.value = '0.2';
+  visRow.append(visOpacity);
+  visPanel.append(visRow);
+  visPanel.hidden = true;   // 点「声束」才展开
+
+  on(visBtn, 'click', (e) => {
+    e.currentTarget.blur();
+    const next = !visBtn.classList.contains('is-active');
+    visBtn.classList.toggle('is-active', next);
+    visPanel.hidden = !next;
+    if (typeof cb.onVisToggle === 'function') cb.onVisToggle(next);
+  });
+  on(visOpacity, 'input', () => {
+    if (typeof cb.onVisOpacity === 'function') cb.onVisOpacity(Number(visOpacity.value));
+  });
+
+  topRight.append(visBtn, bgBtn, sceneBtn, helpBtn, fsBtn);
   topRight.append(sceneMenu);
+  topRight.append(visPanel);
+  topRight.append(orbitPanel);
 
   // ---------- 准星 ----------
   const crosshair = el('div', 'hud-crosshair');
-  crosshair.setAttribute('aria-hidden', 'true');
+  // 固定第三人称视角，不显示第一人称准星。
+  crosshair.hidden = true;
   crosshair.append(el('span', 'hud-crosshair-ring'), el('span', 'hud-crosshair-dot'));
 
   // ---------- 交互提示 ----------
   const hint = el('div', 'hud-hint');
   hint.setAttribute('role', 'note');
-  hint.textContent = 'WASD 移动 · 按住鼠标拖动观察 · Shift 快走';
+  hint.textContent = 'WASD 移动 · Shift 快走 · 固定跟随视角';
 
   // ---------- 左下：位置 + 权重 ----------
   const zonePanel = el('div', 'hud-panel hud-panel--zone');
@@ -47094,8 +48222,19 @@ function createHUD(root, callbacks = {}) {
   on(window, 'pointercancel', releaseAll);
   on(window, 'blur', releaseAll);
 
-  const mobileLook = el('div', 'hud-mobile-look', '在画面空白处拖动可转动视角');
+  const mobileLook = el('div', 'hud-mobile-look', '摇杆或方向键移动 · 镜头固定跟随');
   mobile.append(mobileNote, dpad, mobileLook);
+
+  // 「建议使用桌面浏览器」提示条：只给进来最初 8 秒看，之后淡出。
+  // 原来常驻漂浮在画面正中，非常影响观感。
+  mobileNote.classList.add('is-visible');
+  setTimeout(() => {
+    mobileNote.classList.add('is-fading');
+    setTimeout(() => {
+      mobileNote.classList.remove('is-visible', 'is-fading');
+      mobileNote.classList.add('is-gone');
+    }, 900);
+  }, 8000);
 
   // 竖屏引导：手机竖屏时盖一层「请横屏」提示（体验设计就是横屏第一人称，
   // 竖屏视野太窄）。横屏或桌面自动消失。不强制旋转——浏览器没这个权限。
@@ -47141,14 +48280,14 @@ function createHUD(root, callbacks = {}) {
   const introLead = el(
     'p',
     'hud-intro-lead',
-    '在一座空教堂里，听声音如何跟着你的脚步改变形状。'
+    '在六个空间里移动，听同一首歌的混响、清晰度与方向如何改变。'
   );
   const introKeys = el('ul', 'hud-intro-keys');
   [
     ['WASD', '移动'],
-    ['按住鼠标拖动', '观察四周'],
+    ['固定跟随镜头', '观察四周'],
     ['Shift', '快走'],
-    ['Esc', '释放鼠标'],
+    ['Esc', '暂停 / 操作面板'],
   ].forEach((pair) => {
     const li = el('li', 'hud-intro-key');
     li.append(el('span', 'hud-kbd', pair[0]), el('span', 'hud-key-text', pair[1]));
@@ -47184,14 +48323,14 @@ function createHUD(root, callbacks = {}) {
   const helpKeys = el('dl', 'hud-dialog-keys');
   [
     ['WASD', '移动'],
-    ['拖动 / 锁定', '转视角'],
+    ['固定跟随镜头', '第三人称观察'],
     ['Shift', '快走'],
     ['空格', '播放 / 暂停'],
     ['Tab', '换空间'],
     ['G', '导览模式'],
     ['H', '纯听觉模式'],
     ['C', '快速对比'],
-    ['Esc', '暂停 / 释放鼠标'],
+    ['Esc', '暂停 / 操作面板'],
   ].forEach((pair) => {
     helpKeys.append(
       el('dt', 'hud-kbd', pair[0]),
@@ -47381,7 +48520,7 @@ function createHUD(root, callbacks = {}) {
 
   on(audioOnlyBtn, 'click', (e) => {
     e.currentTarget.blur();
-    setAudioOnlyUI(!audioOnly);
+    if (typeof cb.onAudioOnly === 'function') cb.onAudioOnly();
   });
 
   // Tab 键呼出/关闭场景列表（原为循环切换），省得切出鼠标去点
@@ -47399,11 +48538,23 @@ function createHUD(root, callbacks = {}) {
       return;
     }
     const doc = document;
-    if (!doc.fullscreenElement) {
-      const target = doc.documentElement;
-      if (target.requestFullscreen) target.requestFullscreen();
-    } else if (doc.exitFullscreen) {
-      doc.exitFullscreen();
+    const root = doc.documentElement;
+    // iOS Safari 没有 Element.requestFullscreen（iPhone 上整个 API 都缺席，
+    // 只有 iPad 有）。webkit 前缀也只覆盖部分版本——都不在就用滚动隐藏
+    // 地址栏的退化方案（进入时滚到顶 + scrollTo trick）。
+    const current = doc.fullscreenElement || doc.webkitFullscreenElement || doc.webkitCurrentFullScreenElement;
+    if (current) {
+      if (doc.exitFullscreen) doc.exitFullscreen();
+      else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
+      return;
+    }
+    if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
+    else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen().catch?.(() => {});
+    else {
+      // 退化：最大化视口（iOS Safari 收地址栏）
+      window.scrollTo(0, 1);
+      const meta = document.querySelector('meta[name="viewport"]');
+      if (meta) meta.setAttribute('content', 'width=device-width, initial-scale=1.0, viewport-fit=cover, minimal-ui');
     }
   };
 
@@ -47413,7 +48564,7 @@ function createHUD(root, callbacks = {}) {
   });
 
   on(document, 'fullscreenchange', () => {
-    const isFullscreen = !!document.fullscreenElement;
+    const isFullscreen = !!(document.fullscreenElement || document.webkitFullscreenElement);
     fsBtn.classList.toggle('is-active', isFullscreen);
     fsBtn.setAttribute('aria-label', isFullscreen ? '退出全屏' : '切换全屏');
   });
@@ -47514,8 +48665,9 @@ function createHUD(root, callbacks = {}) {
     },
 
     /** 副标题（场景名） */
-    setSubtitle(text) {
+    setSubtitle(text, sceneId) {
       subtitle.textContent = text == null ? '' : String(text);
+      if (sceneId !== undefined) setOrbitScene(sceneId);
     },
 
     /** 返回一个 Promise：黑场完全遮住后 resolve。切换场景时先 await 它。 */
@@ -47581,8 +48733,32 @@ function createHUD(root, callbacks = {}) {
     },
 
     /** 纯听觉模式指示：on 时四角细线框 + 中央提示 */
+    bindBgPlay(handlers) {
+      if (handlers?.onToggle) cb.onBgPlayToggle = handlers.onToggle;
+    },
+    bindVis(handlers) {
+      if (!handlers) return;
+      if (handlers.onToggle) cb.onVisToggle = handlers.onToggle;
+      if (handlers.onOpacity) cb.onVisOpacity = handlers.onOpacity;
+    },
+    bindOrbit(handlers) {
+      if (!handlers) return;
+      if (handlers.onToggle) cb.onOrbitToggle = handlers.onToggle;
+      if (handlers.onSpeed) cb.onOrbitSpeed = handlers.onSpeed;
+      if (handlers.onPath) cb.onOrbitPath = handlers.onPath;
+      if (handlers.onDual) cb.onOrbitDual = handlers.onDual;
+      if (handlers.get) cb.onOrbitState = handlers.get;
+    },
     setAudioOnly(onState) {
       setAudioOnlyUI(onState);
+    },
+    setOrbitEnabled(on) {
+      setOrbitUI(on);
+    },
+    setOrbitAvailable(available, message = '') {
+      orbitToggle.disabled = !available;
+      orbitToggle.title = available ? '8D 环绕 (O)' : message;
+      orbitPanel.title = message;
     },
 
     /** 导览提示：zone 面板上方浮出，空串隐藏 */
@@ -47714,6 +48890,22 @@ const SCENES = [
     caption: '地毯与窗帘把高频吃干净，只剩低频在嗡嗡',
     build: buildBedroom,
   },
+  {
+    id: 'studio',
+    label: '录音棚',
+    subtitle: 'SPATIAL REVERB STUDY / 05 STUDIO',
+    icon: '棚',
+    caption: '每一面墙都在跟声音作对，这里安静得像不存在',
+    build: buildStudio,
+  },
+  {
+    id: 'ring',
+    label: '星环厅',
+    subtitle: 'SPATIAL REVERB STUDY / 06 ORBIT',
+    icon: '环',
+    caption: '坐好别动，让声音绕着你飞——8D 环绕的舞台',
+    build: buildRing,
+  },
 ];
 
 const scene = new Scene();
@@ -47726,6 +48918,9 @@ let dust = null;         // 尘埃
 let controller = null;   // 第一人称控制器
 let audio = null;
 let ambience = null;     // 空间环境声层
+let orbit = null;        // 8D 环绕音源（星环厅主角，任意场景可用）
+let soundVis = null;     // 声音路径可视化（开关+透明度由 HUD 控制）
+let bgPlayEnabled = false; // 后台播放许可：默认关（切后台/切窗口即暂停）
 let started = false;
 let activeZone = '';
 let elapsed = 0;
@@ -47757,6 +48952,15 @@ const ZONE_HINTS = {
     door: '门边，硬墙和空地板，是这间屋最响的位置',
     window: '窗边，厚窗帘后面是整个房间最安静的一角',
   },
+  studio: {
+    mic: '话筒前，声音像被房间吞掉，连一点尾巴都不还给你',
+    drums: '鼓位，木墙还回来一点活声，是这间屋子最响的角落',
+  },
+  ring: {
+    center: '圆心，声音在你四周转圈，混响从四面八方均匀地落',
+    tiers: '台阶上，小球飞向墙面时声音变远变湿，掠过头顶时高音压下来',
+    gallery: '外廊，离环绕轨道最远，拖尾最长',
+  },
 };
 
 /* 每个场景的物理量（提案「量化呈现」承诺的显示数据）。
@@ -47766,6 +48970,8 @@ const SCENE_PHYSICS = {
   tunnel: { volume: 880, material: '釉面瓷砖' },
   bathroom: { volume: 9.1, material: '釉面砖' },
   bedroom: { volume: 34, material: '织物与木板' },
+  studio: { volume: 68.6, material: '吸音棉与玻璃' },
+  ring: { volume: 998, material: '扩散面与织物' },
 };
 
 /* 每个场景的空间环境声定义（契约的 ambience 字段）。
@@ -47782,6 +48988,13 @@ const SCENE_AMBIENCE = {
   bathroom: [],
   bedroom: [
     { id: 'street', audio: 'street.wav', position: [0, 1.6, 1.98], gain: 0.5, maxDistance: 10 },
+  ],
+  ring: [],
+  studio: [
+    // 空调低鸣在天花上（HVAC 是录音棚唯一的持续声源），
+    // 设备电流嗡在控制室方向——隔着玻璃应该能听到那边的机器在响
+    { id: 'hvac', audio: 'studio-hvac.wav', position: [0, 2.7, 0.5], gain: 0.35, maxDistance: 9 },
+    { id: 'amp', audio: 'studio-amp.wav', position: [-0.4, 1.2, -3.4], gain: 0.4, maxDistance: 8 },
   ],
 };
 
@@ -47807,6 +49020,16 @@ const TOUR_PATHS = {
     { pos: [-1.3, 0, 1.55], say: '门边：硬墙和空地板，最响的位置' },
     { pos: [0, 0, 1.55], say: '窗边：窗帘后面是全屋最安静的角落' },
   ],
+  ring: [
+    { pos: [0, 0, 4.6], say: '台阶上：站好，看那颗小球把声音带起来' },
+    { pos: [0, 0, 1.2], say: '靠近轨道：小球掠过头顶的瞬间注意听高频' },
+    { pos: [-4.2, 0, 0], say: '外廊：离轨道远了，混响把尾巴拖得很长' },
+  ],
+  studio: [
+    { pos: [-0.2, 0, 1.5], say: '进门：观察窗后面是控制室的冷光' },
+    { pos: [-1.5, 0, 0.0], say: '话筒前：声音被吸音棉吞掉，安静得像不存在' },
+    { pos: [0.9, 0, 0.9], say: '鼓位：木墙还回来一点活声' },
+  ],
 };
 
 const hud = createHUD(document.querySelector('#hud'), {
@@ -47814,14 +49037,20 @@ const hud = createHUD(document.querySelector('#hud'), {
   onVolume: v => audio?.setMaster(v),
   onWet: v => audio?.setWet(v),
   onTogglePlay: togglePlay,
-  onSwitchScene: () => switchScene((sceneIndex + 1) % SCENES.length),
+  onAudioOnly: toggleAudioOnly,
+  onResumeAudio: () => { audio?.ensureContext?.(); },
   onPickScene: (i) => switchScene(i),
   onFile: async file => {
     if (!audio) return;
     try {
       hud.setStatus(`正在载入 ${file.name}`);
+      const buf = await file.arrayBuffer();
       await audio.loadUserFile(file);
-      hud.setStatus(file.name, 'ok');
+      orbit?.setSourceChannels?.(audio.getSourceChannels?.() || 1);
+      const playing = await audio.play();
+      setPlaybackUI(playing);
+      const remembered = await saveTrack(file.name, buf);
+      hud.setStatus(playing ? `${file.name} · 播放中 · ${remembered ? '已记住' : '本次有效'}` : `${file.name} · 已载入`, 'ok');
     } catch (e) { hud.showError(`音乐载入失败：${e.message}`); }
   },
   onMove: (direction, active) => controller?.setMoveOverride(direction, active),
@@ -47879,14 +49108,23 @@ function mountScene(entry) {
     tunnel: { x: 7, y: 5.5, z: 44, n: 200 },
     bathroom: { x: 1.6, y: 2.0, z: 2.0, n: 60 },
     bedroom: { x: 3.2, y: 2.1, z: 3.6, n: 80 },
+    studio: { x: 4.8, y: 2.8, z: 4.0, n: 70 },
+    ring: { x: 12, y: 5.5, z: 12, n: 120 },
   }[entry.id] || { x: 10, y: 8, z: 20, n: 150 };
   dust = createDust(scene, dustBox.n, dustBox);
 
-  controller = createController(canvas, camera, authored.colliders, authored.spawn, authored.yaw);
+  if (soundVis) { soundVis.dispose(); soundVis = null; }
+  controller = createAvatar(canvas, camera, authored.colliders, authored.spawn, authored.yaw);
   controller.setEnabled(started);
+  // 化身放进场景图（发光小球 + 底环）
+  authored.group.add(controller.group);
 
-  hud.setSubtitle(entry.subtitle);
+  hud.setSubtitle(entry.subtitle, entry.id);
   hud.setZones(authored.zones.map((z) => ({ id: z.id, label: z.label })));
+  // 声音可视化：随场景重建（分区不同弧线不同）
+  soundVis = createSoundVis(scene, authored.zones,
+    () => controller.position,
+    () => camera.position);
   hud.setWeights({});
   activeZone = '';
 }
@@ -47904,34 +49142,14 @@ async function start() {
   // 同步调用栈，一旦跨过 await，授权就失效了。
   if (!authored) mountScene(SCENES[sceneIndex]);
 
-  // 立刻请求指针锁定。
-  //
-  // 这条顺序是硬要求，也是「Edge 里必须按住左键才能转视角」的根因：
-  // 原来这里是先 await hud.fadeOut(220) 再 lock()，await 之后用户手势
-  // 已经过期，浏览器的 requestPointerLock 直接拒绝（Edge 严格、
-  // Chrome 宽限期更松，所以只有 Edge 出问题）。
-  // 现在改成同步调用，黑场动画放到后面。
+  // 固定第三人称视角，不再申请指针锁定。
   controller.setEnabled(true);
-  controller.lock();
-
-  // 锁定已发出，现在可以做异步的事（遮屏、音频）
   await hud.fadeOut(220, '');
   hud.fadeIn(420);
 
-  // 给浏览器 350ms 判定时间：如果指针锁定没成功，说明这个环境
-  // （通常是 iframe 里没 allow="pointer-lock"）拿不到锁，
-  // 直接切到免按住转向，别让玩家摸不着头脑地按住拖。
-  setTimeout(() => {
-    if (!document.pointerLockElement && !controller?.isFreeLook?.()) {
-      pointerMode = 'freelook';
-      controller?.setFreeLook(true);
-      hud.setStatus('已开启免按住转向 · 直接移动鼠标即可转视角');
-    }
-  }, 350);
-
   try {
     if (!audio) {
-      audio = await createAudioEngine({ sceneId: SCENES[sceneIndex].id, onStatus: handleAudioStatus });
+      audio = await createAudioEngine({ sceneId: SCENES[sceneIndex].id, onStatus: handleAudioStatus, zoneLayout: authored.zones, activate: true });
       audio.setListener(controller.position.x, controller.position.z);
     }
     // 环境声层：跟音频引擎共用上下文与 master，失败不影响音乐
@@ -47943,10 +49161,61 @@ async function start() {
         onStatus: handleAudioStatus,
       });
     }
-    await ambience.loadScene(SCENES[sceneIndex].id, SCENE_AMBIENCE[SCENES[sceneIndex].id] || []);
-    await audio.playDemo();
-    hud.setPlaying(true);
-    hud.setStatus('建议戴上耳机，慢慢走');
+    if (!orbit) {
+      orbit = createOrbitAudio({
+        getCtx: () => audio.getCtx?.() ?? null,
+        getMasterGain: () => audio.getMasterGain?.() ?? null,
+        onStatus: handleAudioStatus,
+      });
+      orbit.attach(audio.getSourceBus?.() ?? null);
+      for (const ir of audio.getRoomIRs()) orbit.setRoomIR(ir.buffer, 0.35 * ir.wetGain, ir.zoneId);
+      hud.bindOrbit({
+        onToggle: (on) => {
+          audio?.setRoomMode(on);
+          orbit?.setEnabled(on);
+          updateOrbitRoom();
+        },
+        onSpeed: (v) => orbit?.setParams({ newSpeed: v }),
+        onPath: (m) => orbit?.setParams({ newPathMode: m }),
+        onDual: (b) => orbit?.setParams({ newDual: b }),
+        get: () => orbit?.enabled ?? false,
+      });
+      // 声束可视化
+      hud.bindVis({
+        onToggle: (on) => soundVis?.setVisible(on),
+        onOpacity: (v) => soundVis?.setOpacity(v),
+      });
+      // 后台播放许可
+      hud.bindBgPlay({
+        onToggle: (on) => {
+          bgPlayEnabled = on;
+          const active = !!audio?.getState().playing;
+          ambience?.setPlaying(on && active && document.hidden);
+          audio?.setContextActive(active);
+        },
+      });
+    }
+    await ambience.loadScene(SCENES[sceneIndex].id, SCENE_AMBIENCE[SCENES[sceneIndex].id] || [], audio.getRoomIRs());
+    await ambience.setPlaying(bgPlayEnabled && !!audio.getState().playing);
+    audio.setContextActive(!!audio.getState().playing);
+    updateOrbitRoom();
+    // 音乐策略（主人拍板）：不再内置默认音频。
+    // 有上传记录（本地 IndexedDB）就恢复，没有就静默等上传。
+    const saved = await loadTrack();
+    if (saved?.data) {
+      try {
+        await audio.loadUserFile(new File([saved.data], saved.name || 'music'));
+        orbit?.setSourceChannels?.(audio.getSourceChannels?.() || 1);
+        hud.setStatus(`已恢复 ${saved.name} · 点击播放开始`, 'ok');
+        hud.setPlaying(false);
+      } catch {
+        hud.setStatus('本空间无背景音乐 · 上传你自己的歌更有感觉', 'ok');
+        hud.setPlaying(false);
+      }
+    } else {
+      hud.setStatus('本空间无背景音乐 · 在下方上传一首你喜欢的歌', 'ok');
+      hud.setPlaying(false);
+    }
   } catch (e) {
     console.error(e);
     hud.showError(`音频启动失败：${e.message}`);
@@ -47955,8 +49224,28 @@ async function start() {
 
 function handleAudioStatus(s) {
   if (!s || !s.type) return;
-  if (s.type === 'error') hud.showError(s.message);
-  else if (s.message) hud.setStatus(s.message, s.type === 'ready' ? 'ok' : 'info');
+  if (s.type === 'ended' || s.type === 'pause') setPlaybackUI(false);
+  if (s.type === 'play') setPlaybackUI(true);
+  if (s.type === 'error') {
+    hud.showError(s.message);
+    hud.hideLoading();   // 出错也要关遮罩，不能把人关在加载页里
+    return;
+  }
+  if (s.type === 'ready') {
+    // ready = 加载结束：进度归零 + 关掉全屏遮罩（此前漏了这步，
+    // 遮罩 88% 不透明盖住整个画面——「一片白光什么都看不见」的根因）
+    hud.setProgress(null);
+    hud.hideLoading();
+    hud.setStatus(s.message, 'ok');
+    return;
+  }
+  if (s.message) {
+    hud.setStatus(s.message, 'info');
+    if (s.type === 'loading' && s.progress != null) {
+      hud.showLoading('正在加载音频');
+      hud.setProgress(s.progress);
+    }
+  }
 }
 
 // 切换场景：遮屏盖住 → 换几何 → 换音频 → 揭幕。
@@ -47975,10 +49264,7 @@ async function switchScene(nextIndex) {
     teardownScene();
     mountScene(next);
     // 新场景进来时清掉 UI 模式：否则还是冻结状态，玩家会以为卡死
-    if (uiMode) {
-      uiMode = false;
-      document.body.classList.remove('is-ui-mode');
-    }
+    if (uiMode) setUiMode(false);
     sceneIndex = nextIndex;
     controller.setEnabled(true);
     controller.resume();
@@ -47986,9 +49272,14 @@ async function switchScene(nextIndex) {
     if (audio) {
       hud.setStatus(`正在切换到${next.label}`);
       try {
-        await audio.loadScene(next.id);
+        await audio.loadScene(next.id, authored.zones);
         audio.setListener(controller.position.x, controller.position.z);
-        if (wasPlaying) await audio.play();
+        for (const ir of audio.getRoomIRs()) orbit?.setRoomIR(ir.buffer, 0.35 * ir.wetGain, ir.zoneId);
+        updateOrbitRoom();
+        if (wasPlaying) {
+          await audio.play();
+          setPlaybackUI(true);
+        }
       } catch (e) {
         hud.showError(`音频切换失败：${e.message}`);
       }
@@ -47996,7 +49287,7 @@ async function switchScene(nextIndex) {
     // 环境声跟着场景换。任何失败只提示，不打断切换
     if (ambience) {
       try {
-        await ambience.loadScene(next.id, SCENE_AMBIENCE[next.id] || []);
+        await ambience.loadScene(next.id, SCENE_AMBIENCE[next.id] || [], audio.getRoomIRs());
       } catch (e) {
         console.warn('[ambience] 切换失败', e);
       }
@@ -48015,10 +49306,49 @@ async function switchScene(nextIndex) {
 async function togglePlay() {
   if (!audio) return;
   try {
-    if (audio.getState().playing) { audio.pause(); hud.setPlaying(false); }
-    else { await audio.play(); hud.setPlaying(true); }
+    if (audio.getState().playing) { audio.pause(); setPlaybackUI(false); }
+    else {
+      const playing = await audio.play();
+      setPlaybackUI(playing);
+    }
   } catch (e) { hud.showError(e.message); }
 }
+
+function setPlaybackUI(value) {
+  const active = !!value;
+  hud.setPlaying(active);
+    ambience?.setPlaying(active && bgPlayEnabled && (document.hidden || document.visibilityState === 'hidden'));
+  audio?.setContextActive(active);
+}
+
+function updateOrbitRoom() {
+  if (!audio || !orbit) return;
+  orbit.setRoomWeights(audio.getState().weights);
+  if (!audio.getState().hasUserTrack) {
+    hud.setOrbitAvailable(false, '请先上传音乐');
+    return;
+  }
+  const stereo = (audio.getSourceChannels?.() || 1) >= 2;
+  hud.setOrbitAvailable(true, stereo ? '双声道对转：左右声道分别绕行' : '单声道音乐：使用单个环绕声源');
+}
+
+/* 切后台默认暂停：主人拍板——切走就停，想后台听要手动开许可。
+ * visibilitychange 覆盖切标签页/锁屏，blur 覆盖切窗口。 */
+function handleBackgroundChange() {
+  if (!audio) return;
+  if (bgPlayEnabled && (document.hidden || document.visibilityState === 'hidden')) {
+    audio.setContextActive(true);
+    ambience?.setPlaying(true);
+  } else if (document.hidden) {
+    audio.pause();
+    setPlaybackUI(false);
+    hud.setStatus('已暂停 · 想后台听请开「后台播放」');
+  }
+}
+document.addEventListener('visibilitychange', handleBackgroundChange);
+window.addEventListener('blur', handleBackgroundChange);
+window.addEventListener('focus', handleBackgroundChange);
+window.addEventListener('pageshow', handleBackgroundChange);
 
 /* ------------------------------------------------------------ 导览模式 */
 /* 沿 TOUR_PATHS 逐站自动行走。任何 WASD 输入即取消（键盘监听里调 cancelTour）。 */
@@ -48142,140 +49472,35 @@ function updateZone() {
   }
 }
 
-// 重新锁定指针。
-// 原来只在 canvas 上监听 click，但 ESC 退出后鼠标可见，玩家往往点在 HUD 面板上，
-// 而面板 pointer-events 是 auto，事件被面板吃掉、传不到 canvas，锁定就永远不回来。
-// 改到 document 捕获阶段：先让 HUD 处理自己的按钮，剩下的任何点击都去锁指针。
-let lastLockAttempt = 0;
-function tryRelock() {
-  if (!started || switching) return;
-  if (document.pointerLockElement === canvas) return;
-  if (curtainOpaque()) return; // 遮屏期间不抢指针
-  const now = performance.now();
-  if (now - lastLockAttempt < 400) return; // 防连点
-  lastLockAttempt = now;
-  controller?.lock();
+/* Esc 暂停移动并释放 HUD；固定镜头不需要指针锁定。 */
+function setUiMode(value) {
+  uiMode = value;
+  controller?.setEnabled(!value);
+  document.body.classList.toggle('is-ui-mode', value);
+  hud.setStatus(value ? '已暂停移动 · 再按 Esc 或点画面继续' : '');
 }
-
-function curtainOpaque() {
-  const c = document.querySelector('.hud-curtain');
-  return !!c && c.classList.contains('is-on');
-}
-
-// 捕获阶段挂在 document 上：真实按钮（播放/上传/换空间）会先走自己的 handler，
-// 我们只在事件没有被标记为「已处理」时才抢锁。
-document.addEventListener('click', (e) => {
-  if (e.target?.closest?.('.hud-btn, .hud-range, .hud-track, .hud-panel--bar, input, button')) return;
-  tryRelock();
-}, true);
-
-// 也允许直接点画面中间补锁，覆盖触控板/合成点击
-document.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return;
-  if (e.target?.closest?.('.hud-btn, .hud-range, .hud-track, .hud-panel--bar, input, button')) return;
-  tryRelock();
-}, true);
-
-// 鼠标模式：
-//   'locked'   指针已锁定，移动鼠标即转视角（标准第一人称）
-//   'drag'     指针锁定不可用，退化成按住左键拖拽
-// 把模式显式告诉用户，避免「为什么我得按住才能转」这种困惑。
-let pointerMode = 'drag';
-let lockFailCount = 0;
-
-document.addEventListener('pointerlockchange', () => {
-  const locked = document.pointerLockElement === canvas;
-  pointerMode = locked ? 'locked' : 'drag';
-  if (locked) {
-    lockFailCount = 0;
-    hud.setStatus('');
-  } else if (started) {
-    hud.setStatus('鼠标已释放 · 点击画面继续');
-  }
-});
-
-// 指针锁定失败。
-// 有些环境（部分 Edge 版本、嵌入在受限容器里的页面）会持续拒绝 requestPointerLock。
-// 连续失败 3 次就承认这个事实，明确告诉用户走拖拽模式，而不是让他一直点。
-document.addEventListener('pointerlockerror', () => {
-  lockFailCount++;
-  if (!started) return;
-
-  // 这个环境拿不到指针锁定（典型情况：artifact 页面在 iframe 里，
-  // 父页没给 allow="pointer-lock"，浏览器会硬拒绝）。
-  // 失败一次就切到「免按住转向」：光标隐藏，移动鼠标即转视角，
-  // 靠近窗口边缘自动归位，手感接近指针锁定。
-  if (lockFailCount >= 1 && !controller?.isFreeLook?.()) {
-    pointerMode = 'freelook';
-    controller?.setFreeLook(true);
-    hud.setStatus('已开启免按住转向 · 直接移动鼠标即可转视角');
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && started && !document.querySelector('dialog[open]')) {
+    e.preventDefault();
+    setUiMode(!uiMode);
     return;
   }
-  pointerMode = 'freelook';
-  if (lockFailCount >= 4) {
-    hud.setStatus('移动鼠标转视角 · WASD 移动');
-  }
+  if (!started || e.repeat || uiMode || document.body.classList.contains('is-intro')) return;
+  if (e.code === 'KeyG') { e.preventDefault(); startTour(); }
+  else if (e.code === 'KeyH') { e.preventDefault(); toggleAudioOnly(); }
+  else if (e.code === 'KeyC') { e.preventDefault(); startCompare(); }
+  else if (e.code === 'KeyO' && SCENES[sceneIndex].id === 'ring') {
+    e.preventDefault();
+    const next = !orbit?.enabled;
+    hud.setOrbitEnabled(next);
+    audio.setRoomMode(next);
+    orbit?.setEnabled(next);
+    updateOrbitRoom();
+  } else if (tour && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) cancelTour();
 });
-
-/* ---------- ESC：暂停转向、放出鼠标 ----------
- *
- * 玩家需要 ESC 做什么：停下来、能看见鼠标、能点 HUD（换场景、调音量、上传音乐）。
- *
- * 两种环境要分开处理：
- *   - 指针锁定成功的环境：ESC 由浏览器自己退出指针锁，我只要同步状态
- *   - 免按住模式（artifact 的 iframe 里）：没有指针锁，ESC 浏览器不管，
- *     必须自己拦
- * 所以统一在这里处理，按一下切换「转向中 ↔ 可操作」。
- */
-function enterUiMode() {
-  if (uiMode) return;
-  uiMode = true;
-  controller?.pause();
-  controller?.setEnabled(false);   // 同时禁用 WASD，免得调滑块时角色乱跑
-  document.body.classList.add('is-ui-mode');
-  hud.setStatus('已暂停 · 点画面或再按 Esc 继续');
-}
-
-function exitUiMode() {
-  if (!uiMode) return;
-  uiMode = false;
-  controller?.setEnabled(true);
-  controller?.resume();
-  document.body.classList.remove('is-ui-mode');
-  hud.setStatus('');
-}
-
-window.addEventListener('keydown', (e) => {
-  if (e.code !== 'Escape' || !started) return;
-  // 指针锁定时 ESC 会先被浏览器用来退出锁，这里只管非锁定环境
-  if (document.pointerLockElement) return;
-  e.preventDefault();
-  if (uiMode) exitUiMode();
-  else enterUiMode();
-});
-
-// 模式键位：G 导览 / H 纯听觉 / C 快速对比。intro 卡开着时不响应。
-window.addEventListener('keydown', (e) => {
-  if (!started || e.repeat) return;
-  if (!document.body.classList.contains('is-intro')) {
-    if (e.code === 'KeyG') { e.preventDefault(); startTour(); return; }
-    if (e.code === 'KeyH') { e.preventDefault(); toggleAudioOnly(); return; }
-    if (e.code === 'KeyC') { e.preventDefault(); startCompare(); return; }
-    // WASD 任何移动意图取消导览
-    if (tour && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) cancelTour();
-  }
-});
-
-// 在 UI 模式里点画面（不是点按钮）就恢复
-canvas.addEventListener('click', () => {
-  if (uiMode) exitUiMode();
-});
-
-// 切场景时如果停在 UI 模式，要清掉，否则新场景进来是冻结的
-
+canvas.addEventListener('click', () => { if (uiMode) setUiMode(false); });
 
 /* ---------- 画质自适应 ----------
- *
  * 同一个页面在 Chrome 上 60fps、在 Edge 上卡成幻灯片，根因是两个浏览器
  * 的 WebGL 后端路径不同（Chrome 走 ANGLE/D3D11 的直通，Edge 有时落到
  * 更慢的合成路径）。这不是代码 bug，是运行环境差异，只能自适应。
@@ -48351,12 +49576,21 @@ function frame() {
   }
   if (audio && controller) {
     audio.setListener(controller.position.x, controller.position.z);
-    ambience?.setListener(controller.position.x, controller.position.y, controller.position.z);
+    ambience?.setListener(controller.position.x, 1.5, controller.position.z);
+    ambience?.update(audio.getState().weights);
+    if (orbit?.enabled) updateOrbitRoom();
   }
+  // 环绕音源：绕听者飞行 + 发光小球跟随。只有挂上音乐源后才动
+  orbit?.update(dt, { x: controller?.position.x ?? 0, y: 1.5, z: controller?.position.z ?? 0 },
+    authored?.orbit?.orbA, authored?.orbit?.orbB);
   authored?.update?.(elapsed, dt);
   shafts?.update(elapsed, camera);
   dust?.update(elapsed);
   updateZone();
+  // 声音路径可视化：权重直接用音频引擎的实时值
+  if (soundVis?.visible && audio) {
+    soundVis.update(audio.getState().weights);
+  }
   if (!audioOnly) engine.render(dt, elapsed);
 }
 
@@ -48368,20 +49602,24 @@ window.__acousticSpace = {
   get controller() { return controller; },
   get audio() { return audio; },
   get ambience() { return ambience; },
+  get orbit() { return orbit; },
   get sceneData() { return authored; },
   get engine() { return engine; },
   get sceneIndex() { return sceneIndex; },
+  get hud() { return hud; },
+  get bgPlayEnabled() { return bgPlayEnabled; },
+  get uiMode() { return uiMode; },
   scenes: SCENES.map((s) => ({ id: s.id, label: s.label })),
   start,
   switchScene,
   startTour,
   startCompare,
   toggleAudioOnly,
+  togglePlay,
   get audioOnly() { return audioOnly; },
   get tourActive() { return !!tour; },
   get compareActive() { return !!compare; },
   get qualityLevel() { return qualityLevel; },
-  get pointerMode() { return pointerMode; },
   adaptQuality,
   inspect() {
     let meshes = 0, triangles = 0;
@@ -48425,10 +49663,6 @@ body {
   background: #ebe7f3;
 }
 
-#scene.is-dragging {
-  cursor: none;
-}
-
 #scene {
   position: fixed;
   inset: 0;
@@ -48436,11 +49670,7 @@ body {
   width: 100%;
   height: 100%;
   touch-action: none;
-  /* 默认隐藏光标：这是第一人称漫游，光标留着会一直挡在画面中间。
-     原来这里是 grab（手掌），玩家会误以为可以拖动，但实际是拖动视角，
-     手掌图标给出了错误的心理暗示，也解释了"为什么变手掌"。
-     需要看见光标时（开场卡、菜单）由 .is-cursor 覆盖。 */
-  cursor: none;
+  cursor: default;
 }
 
 /* 开场卡打开时恢复普通光标，玩家要点按钮 */
@@ -49333,29 +50563,9 @@ body.is-intro .hud {
   }
 }
 
-/* ---------- 指针锁定状态 ---------- */
-/* 光标一律隐藏（见 #scene 的 cursor: none），锁定与否靠准星亮度和
-   底部提示条表达。不再依赖 cursor 形状——Shape 表达不了状态，
-   而且浏览器在 pointer lock 失败时不会给出任何视觉反馈。 */
-
-/* 未锁定时把准星压暗，明确「现在不是在漫游状态」 */
-
-/* ---------- 免按住转向模式 ---------- */
-/* 光标在这个模式下完全隐藏，因为鼠标位移被用来转视角，
-   光标停在原位反而会误导（尤其是靠近边缘自动归位的时候） */
-body.is-freelook #scene,
-body.is-freelook .hud {
-  cursor: none;
-}
-
-/* 但 UI 控件要恢复指针，否则点不到 */
-body.is-freelook .hud-btn,
-body.is-freelook .hud-range,
-body.is-freelook .hud-track,
-body.is-freelook input,
-body.is-freelook button {
-  cursor: pointer;
-}
+/* ---------- 固定第三人称视角 ----------
+ * 相机不旋转，正常光标始终可用；不申请指针锁定。
+ */
 
 
 /* ---------- ESC 暂停 / 可操作 UI 模式 ---------- */
@@ -49578,6 +50788,7 @@ body.is-ui-mode::before {
   transform: translateY(0);
   font-family: var(--hud-font);
   z-index: 2;
+  pointer-events: auto;
 }
 
 .hud-audio-only-btn.is-active {
@@ -49758,6 +50969,216 @@ body.is-ui-mode::before {
   font-size: 12px;
   letter-spacing: 0.14em;
   color: var(--hud-ink);
+}
+
+/* mobile 提示条自动淡出 */
+.hud-mobile-note {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.9s ease, visibility 0s linear 0.9s;
+}
+
+.hud-mobile-note.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.9s ease, visibility 0s linear 0s;
+}
+
+.hud-mobile-note.is-fading {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.hud-mobile-note.is-gone {
+  display: none;
+}
+
+/* ---------- 环绕面板（8D） ---------- */
+.hud-panel--orbit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 168px;
+}
+.hud-orbit-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hud-orbit-badge {
+  font-size: 10px;
+  letter-spacing: .14em;
+  color: var(--hud-accent);
+  font-weight: 600;
+}
+.hud-orbit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hud-orbit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.hud-orbit-name {
+  font-size: 11px;
+  color: #b8b2a8;
+  white-space: nowrap;
+}
+.hud-orbit-speed {
+  width: 88px;
+  accent-color: var(--hud-accent);
+}
+.hud-btn.hud-orbit-path.is-active,
+.hud-btn.hud-orbit-dual.is-active,
+.hud-btn.hud-orbit-toggle.is-active {
+  background: rgba(217,199,168,.18);
+  color: var(--hud-accent);
+}
+
+
+/* ---------- 触屏窄屏：工具区压缩与环绕面板浮层化 ---------- */
+
+/* 环绕面板：默认收成一个小按钮，展开变居中浮层，不挤工具条 */
+.hud-panel--orbit {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 168px;
+}
+
+/* 触屏设备 / 窄屏共用的压缩布局 */
+.hud.is-touch .hud-panel--tools {
+  gap: 6px;
+  padding: 4px;
+  max-width: calc(100vw - 2 * var(--hud-gap));
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.hud.is-touch .hud-panel--tools .hud-btn {
+  padding: 5px 9px;
+  font-size: 11px;
+  min-height: 30px;
+}
+
+.hud.is-touch .hud-panel--title {
+  max-width: 46vw;
+  padding: 8px 12px;
+}
+
+.hud.is-touch .hud-status {
+  display: none;   /* 手机上状态行让位，Zone 面板还留着分区信息 */
+}
+
+/* 环绕面板在触屏上：固定居中浮层，展开时不推挤其他控件 */
+.hud.is-touch .hud-panel--orbit {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(78vw, 300px);
+  padding: 14px 16px;
+  z-index: 30;
+  box-shadow: 0 14px 40px -12px rgba(0, 0, 0, .8);
+}
+
+.hud.is-touch .hud-panel--orbit[hidden] {
+  display: none;
+}
+
+/* 触屏上的速度滑杆加大触区 */
+.hud.is-touch .hud-orbit-speed {
+  width: 120px;
+  height: 26px;
+}
+
+.hud.is-touch .hud-btn.hud-orbit-path,
+.hud.is-touch .hud-btn.hud-orbit-dual,
+.hud.is-touch .hud-btn.hud-orbit-toggle {
+  padding: 8px 14px;
+  font-size: 12px;
+  min-height: 34px;
+}
+
+/* 矮屏横屏（手机横过来玩）：标题进一步收缩 */
+@media (max-height: 500px) and (max-width: 760px) {
+  .hud.is-touch .hud-panel--title {
+    max-width: 38vw;
+    padding: 6px 10px;
+  }
+
+  .hud.is-touch .hud-panel--zone {
+    top: auto;
+    bottom: calc(var(--hud-gap) + 86px);
+    min-width: 118px;
+    padding: 6px 9px 7px;
+  }
+}
+
+/* ---------- 虚拟摇杆（第三人称化身） ---------- */
+.avatar-joystick {
+  position: fixed;
+  right: 22px;        /* 右下：左下是分区信息与移动方向键的领地 */
+  bottom: 96px;       /* 抬高到底部控制条之上，不挡 UI */
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: rgba(16, 17, 21, .28);   /* 更透明，少抢画面 */
+  border: 1px solid rgba(255, 255, 255, .12);
+  backdrop-filter: blur(6px);
+  z-index: 20;
+  touch-action: none;
+  display: none;   /* 默认隐藏，触屏才显示 */
+}
+.avatar-joystick.is-active {
+  background: rgba(16, 17, 21, .5);
+}
+.avatar-joystick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 38px;
+  height: 38px;
+  margin: -19px 0 0 -19px;
+  border-radius: 50%;
+  background: rgba(255, 232, 184, .85);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .5);
+  transition: transform .08s ease-out;
+  pointer-events: none;
+}
+@media (hover: none) and (pointer: coarse) {
+  .avatar-joystick { display: block; }
+}
+/* 触屏模式下 hud 的旧方向键隐藏（摇杆接管） */
+.hud.is-touch .hud-dpad,
+.hud.is-touch .hud-mobile {
+  display: none !important;
+}
+
+/* ---------- 声束可视化面板 ---------- */
+.hud-panel--vis {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(78vw, 260px);
+  padding: 14px 16px;
+  z-index: 30;
+  box-shadow: 0 14px 40px -12px rgba(0, 0, 0, .8);
+}
+.hud-panel--vis[hidden] { display: none; }
+.hud-btn.hud-vis-btn.is-active {
+  background: rgba(217, 199, 168, .18);
+  color: var(--hud-accent);
+}
+
+.hud-btn.hud-bg-btn.is-active {
+  background: rgba(217, 199, 168, .18);
+  color: var(--hud-accent);
 }</style>
 </head>
 <body>
