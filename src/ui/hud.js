@@ -222,6 +222,20 @@ export function createHUD(root, callbacks = {}) {
     if (typeof cb.onOrbitDual === 'function') cb.onOrbitDual(next);
   });
 
+  // 后台播放许可：默认关。切后台/切窗口自动暂停，手动开了才后台播
+  const bgBtn = el('button', 'hud-btn hud-bg-btn', '后台播放:关');
+  bgBtn.type = 'button';
+  bgBtn.setAttribute('aria-label', '后台播放许可');
+  bgBtn.title = '允许切到别的窗口/后台时继续播放';
+  let bgOn = false;
+  on(bgBtn, 'click', (e) => {
+    e.currentTarget.blur();
+    bgOn = !bgOn;
+    bgBtn.textContent = bgOn ? '后台播放:开' : '后台播放:关';
+    bgBtn.classList.toggle('is-active', bgOn);
+    if (typeof cb.onBgPlayToggle === 'function') cb.onBgPlayToggle(bgOn);
+  });
+
   // 声束可视化：独立开关（所有场景可用）+ 长面板滑杆
   const visBtn = el('button', 'hud-btn hud-vis-btn', '声束');
   visBtn.type = 'button';
@@ -252,7 +266,7 @@ export function createHUD(root, callbacks = {}) {
     if (typeof cb.onVisOpacity === 'function') cb.onVisOpacity(Number(visOpacity.value));
   });
 
-  topRight.append(visBtn, sceneBtn, helpBtn, fsBtn);
+  topRight.append(visBtn, bgBtn, sceneBtn, helpBtn, fsBtn);
   topRight.append(sceneMenu);
   topRight.append(visPanel);
   topRight.append(orbitPanel);
@@ -950,6 +964,9 @@ export function createHUD(root, callbacks = {}) {
     },
 
     /** 纯听觉模式指示：on 时四角细线框 + 中央提示 */
+    bindBgPlay(handlers) {
+      if (handlers?.onToggle) cb.onBgPlayToggle = handlers.onToggle;
+    },
     bindVis(handlers) {
       if (!handlers) return;
       if (handlers.onToggle) cb.onVisToggle = handlers.onToggle;

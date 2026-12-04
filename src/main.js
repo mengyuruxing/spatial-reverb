@@ -89,6 +89,7 @@ let audio = null;
 let ambience = null;     // 空间环境声层
 let orbit = null;        // 8D 环绕音源（星环厅主角，任意场景可用）
 let soundVis = null;     // 声音路径可视化（开关+透明度由 HUD 控制）
+let bgPlayEnabled = false; // 后台播放许可：默认关（切后台/切窗口即暂停）
 let started = false;
 let activeZone = '';
 let elapsed = 0;
@@ -366,6 +367,10 @@ async function start() {
         onToggle: (on) => soundVis?.setVisible(on),
         onOpacity: (v) => soundVis?.setOpacity(v),
       });
+      // 后台播放许可
+      hud.bindBgPlay({
+        onToggle: (on) => { bgPlayEnabled = on; },
+      });
     }
     await ambience.loadScene(SCENES[sceneIndex].id, SCENE_AMBIENCE[SCENES[sceneIndex].id] || []);
     // 上次上传的音乐自动恢复（存在访客本地 IndexedDB）
@@ -455,6 +460,22 @@ async function togglePlay() {
     else { await audio.play(); hud.setPlaying(true); }
   } catch (e) { hud.showError(e.message); }
 }
+
+/* 切后台默认暂停：主人拍板——切走就停，想后台听要手动开许可。
+ * visibilitychange 覆盖切标签页/锁屏，blur 覆盖切窗口。 */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && !bgPlayEnabled && audio?.getState().playing) {
+    audio.pause();
+    hud.setPlaying(false);
+    hud.setStatus('已暂停（切回了前台）· 想后台听请开「后台播放」');
+  }
+});
+window.addEventListener('blur', () => {
+  if (!bgPlayEnabled && audio?.getState().playing) {
+    audio.pause();
+    hud.setPlaying(false);
+  }
+});
 
 /* ------------------------------------------------------------ 导览模式 */
 /* 沿 TOUR_PATHS 逐站自动行走。任何 WASD 输入即取消（键盘监听里调 cancelTour）。 */
