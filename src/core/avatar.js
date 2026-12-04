@@ -43,7 +43,8 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
   const camOffset = new THREE.Vector3(0, 2.6, 4.2);   // 后上方
   const camPos = new THREE.Vector3();
   const lookTarget = new THREE.Vector3();
-  let orbitYaw = 0;        // 拖屏环绕角（相对化身朝向）
+  let camLocked = false;   // 固定机位：第一帧摆好后不再动
+  let orbitYaw = 0;        // 保留变量（兼容，不再改变）
   let orbitPitch = 0.32;   // 俯仰
   let camDistance = 4.2;
 
@@ -177,16 +178,20 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     body.position.y = 0.9 + Math.sin(performance.now() * 0.002) * 0.03;
 
     // 相机：化身 + 球坐标偏移，带平滑
-    const camYaw = heading;   // 镜头永远在化身身后（不做自由旋转）
-    const cy = Math.cos(orbitPitch), sy = Math.sin(orbitPitch);
-    camPos.set(
-      position.x + Math.sin(camYaw) * cy * camDistance,
-      1.2 + sy * camDistance,
-      position.z + Math.cos(camYaw) * cy * camDistance,
-    );
-    camera.position.lerp(camPos, 1 - Math.exp(-dt * 8));
-    lookTarget.set(position.x, 1.0, position.z);
-    camera.lookAt(lookTarget);
+    // 镜头完全固定（主人拍板）：相机钉在出生点后上方的固定机位，
+    // 只看场景中心方向，不跟球、不转。球自己在场景里跑。
+    if (!camLocked) {
+      const camYaw = heading;
+      const cy = Math.cos(orbitPitch), sy = Math.sin(orbitPitch);
+      camPos.set(
+        position.x + Math.sin(camYaw) * cy * camDistance,
+        1.2 + sy * camDistance,
+        position.z + Math.cos(camYaw) * cy * camDistance,
+      );
+      camera.position.copy(camPos);
+      camera.lookAt(position.x, 1.0, position.z);
+      camLocked = true;   // 第一帧摆好机位后就再也不动
+    }
 
     ringMat.opacity = 0.28 + 0.14 * Math.sin(performance.now() * 0.003);
   }
@@ -202,6 +207,7 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     reset(p, _y) {
       position.set(p[0], 0, p[2]);
       velocity.set(0, 0, 0);
+      camLocked = false;   // 下一帧在新生化身后重摆机位
     },
     lock() {},
     unlock() {},
