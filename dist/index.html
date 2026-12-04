@@ -49740,21 +49740,22 @@ async function start() {
       });
     }
     await ambience.loadScene(SCENES[sceneIndex].id, SCENE_AMBIENCE[SCENES[sceneIndex].id] || []);
-    // 上次上传的音乐自动恢复（存在访客本地 IndexedDB）
+    // 音乐策略（主人拍板）：不再内置默认音频。
+    // 有上传记录（本地 IndexedDB）就恢复，没有就静默等上传。
     const saved = await loadTrack();
     if (saved?.data) {
       try {
         await audio.loadUserFile(new File([saved.data], saved.name || 'music'));
         hud.setStatus(`已恢复 ${saved.name} · 建议戴耳机`, 'ok');
+        hud.setPlaying(true);
       } catch {
-        await audio.playDemo();
-        hud.setStatus('建议戴上耳机，慢慢走');
+        hud.setStatus('本空间无背景音乐 · 上传你自己的歌更有感觉', 'ok');
+        hud.setPlaying(false);
       }
     } else {
-      await audio.playDemo();
-      hud.setStatus('建议戴上耳机，慢慢走');
+      hud.setStatus('本空间无背景音乐 · 在下方上传一首你喜欢的歌', 'ok');
+      hud.setPlaying(false);
     }
-    hud.setPlaying(true);
   } catch (e) {
     console.error(e);
     hud.showError(`音频启动失败：${e.message}`);
