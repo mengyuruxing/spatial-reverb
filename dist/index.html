@@ -49582,7 +49582,11 @@ const hud = createHUD(document.querySelector('#hud'), {
       hud.setStatus(`正在载入 ${file.name}`);
       const buf = await file.arrayBuffer();
       await audio.loadUserFile(file);
-      hud.setStatus(`${file.name} · 已记住（下次打开自动恢复）`, 'ok');
+      // 上传完直接开播：之前只载入不播放，用户点播放没反应（st.playing
+      // 状态在 loadUserFile 内部没起来，togglePlay 以为在播走了 pause 分支）
+      await audio.play();
+      hud.setPlaying(true);
+      hud.setStatus(`${file.name} · 播放中 · 已记住`, 'ok');
       // 本地记住：存访客自己的 IndexedDB，服务器零占用
       saveTrack(file.name, buf);
     } catch (e) { hud.showError(`音乐载入失败：${e.message}`); }
@@ -49764,15 +49768,24 @@ async function start() {
 
 function handleAudioStatus(s) {
   if (!s || !s.type) return;
-  if (s.type === 'error') hud.showError(s.message);
-  else if (s.message) {
-    hud.setStatus(s.type === 'ready' ? s.message : s.message, s.type === 'ready' ? 'ok' : 'info');
-    // 加载类消息带进度条：8.9MB 音频包在手机网络下要几十秒，
-    // 没有进度提示的话玩家会以为页面死了
+  if (s.type === 'error') {
+    hud.showError(s.message);
+    hud.hideLoading();   // 出错也要关遮罩，不能把人关在加载页里
+    return;
+  }
+  if (s.type === 'ready') {
+    // ready = 加载结束：进度归零 + 关掉全屏遮罩（此前漏了这步，
+    // 遮罩 88% 不透明盖住整个画面——「一片白光什么都看不见」的根因）
+    hud.setProgress(null);
+    hud.hideLoading();
+    hud.setStatus(s.message, 'ok');
+    return;
+  }
+  if (s.message) {
+    hud.setStatus(s.message, 'info');
     if (s.type === 'loading' && s.progress != null) {
       hud.showLoading('正在加载音频');
       hud.setProgress(s.progress);
-      if (s.progress >= 1) hud.setProgress(null);
     }
   }
 }
