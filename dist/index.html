@@ -49724,7 +49724,16 @@ async function start() {
 function handleAudioStatus(s) {
   if (!s || !s.type) return;
   if (s.type === 'error') hud.showError(s.message);
-  else if (s.message) hud.setStatus(s.message, s.type === 'ready' ? 'ok' : 'info');
+  else if (s.message) {
+    hud.setStatus(s.type === 'ready' ? s.message : s.message, s.type === 'ready' ? 'ok' : 'info');
+    // 加载类消息带进度条：8.9MB 音频包在手机网络下要几十秒，
+    // 没有进度提示的话玩家会以为页面死了
+    if (s.type === 'loading' && s.progress != null) {
+      hud.showLoading('正在加载音频');
+      hud.setProgress(s.progress);
+      if (s.progress >= 1) hud.setProgress(null);
+    }
+  }
 }
 
 // 切换场景：遮屏盖住 → 换几何 → 换音频 → 揭幕。
