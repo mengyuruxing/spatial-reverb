@@ -77,5 +77,11 @@ with open(OUT, 'wb') as f:
     for data in blobs:
         f.write(data)
 
+# 同步输出压缩版：GitHub Pages 不开 gzip 对二进制不稳，自己压
+# wav PCM zlib 压缩率约 64%，9.4→6.1MB
+import zlib
+with open(OUT + '.z', 'wb') as f:
+    f.write(zlib.compress(open(OUT, 'rb').read(), 9))
+
 print('-' * 44)
 print('pack.dat  %.2f MB' % (os.path.getsize(OUT) / 1024.0 / 1024.0))
