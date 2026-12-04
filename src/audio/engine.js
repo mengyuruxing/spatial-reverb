@@ -105,6 +105,43 @@ async function fetchArrayBuffer(url, onProgress) {
   return out.buffer;
 }
 
+/* 音频包本地缓存：第一次下载后存 IndexedDB，之后打开直接秒读。
+   8.9MB 在手机网络下要几十秒，这是「加载这么久」的根因；
+   缓存后第二次起不再走网络。 */
+const PACK_DB = 'acoustic-space-music';
+function idbPack(mode, key, value) {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(PACK_DB, 2);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('pack')) {
+          req.result.createObjectStore('pack');
+        }
+      };
+      req.onsuccess = () => {
+        const tx = req.result.transaction('pack', mode);
+        const st = tx.objectStore('pack');
+        const r = mode === 'readonly' ? st.get(key) : st.put(value, key);
+        r.onsuccess = () => resolve(mode === 'readonly' ? (r.result || null) : true);
+        r.onerror = () => resolve(null);
+      };
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+
+async function fetchArrayBufferCached(url, onProgress) {
+  // 先查本地缓存（命中则无网络请求，直接满进度）
+  const cached = await idbPack('readonly', 'pack.dat', null);
+  if (cached?.data) {
+    onProgress?.(1);
+    return cached.data;
+  }
+  const buf = await fetchArrayBuffer(url, onProgress);
+  idbPack('readwrite', 'pack.dat', { data: buf, savedAt: Date.now() });
+  return buf;
+}
+
 async function fetchJson(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url} 返回 ${res.status}`);
@@ -592,7 +629,7 @@ export async function createAudioEngine({ sceneId: initialSceneId = 'cathedral',
   async function getPackEntries() {
     if (packEntries) return packEntries;
     emit('loading', '正在读取音频包…', { progress: 0 });
-    const buffer = await fetchArrayBuffer(PACK_URL, (p) => {
+    const buffer = await fetchArrayBufferCached(PACK_URL, (p) => {
       emit('loading', '正在读取音频包…', { progress: p });
     });
     packEntries = parsePack(buffer);

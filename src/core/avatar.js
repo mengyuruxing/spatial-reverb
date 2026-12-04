@@ -87,7 +87,7 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
   const onJoyMove = (e) => {
     if (!joy.active || e.pointerId !== joy.id) return;
     const dx = e.clientX - joy.cx, dy = e.clientY - joy.cy;
-    const max = 46;
+    const max = 38;
     const len = Math.hypot(dx, dy);
     const cl = Math.min(len, max);
     const nx = len > 0 ? dx / len : 0, ny = len > 0 ? dy / len : 0;
@@ -103,20 +103,11 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     joyBase.classList.remove('is-active');
   };
 
-  /* ---------- 拖屏环绕视角（未点在摇杆上的触点） ---------- */
-  let dragId = -1, dragX = 0, dragY = 0;
-
-  const onDown = (e) => {
-    if (!enabled) return;
-    dragId = e.pointerId; dragX = e.clientX; dragY = e.clientY;
-  };
-  const onMove = (e) => {
-    if (e.pointerId !== dragId || !enabled) return;
-    const dx = e.clientX - dragX, dy = e.clientY - dragY;
-    dragX = e.clientX; dragY = e.clientY;
-    orbitYaw -= dx * 0.006;
-    orbitPitch = Math.max(-0.1, Math.min(1.1, orbitPitch + dy * 0.004));
-  };
+  /* ---------- 触屏拖动：不做视角旋转（主人反馈：镜头不要乱转）。
+     保留事件监听只为了 preventDefault 防页面滚动。 ---------- */
+  let dragId = -1;
+  const onDown = (e) => { if (enabled) { dragId = e.pointerId; e.preventDefault?.(); } };
+  const onMove = (e) => { if (e.pointerId === dragId) e.preventDefault?.(); };
   const onUp = (e) => { if (e.pointerId === dragId) dragId = -1; };
 
   /* ---------- 键盘（桌面白送，映射到同一移动矢量） ---------- */
@@ -186,7 +177,7 @@ export function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     body.position.y = 0.9 + Math.sin(performance.now() * 0.002) * 0.03;
 
     // 相机：化身 + 球坐标偏移，带平滑
-    const camYaw = heading + orbitYaw;
+    const camYaw = heading;   // 镜头永远在化身身后（不做自由旋转）
     const cy = Math.cos(orbitPitch), sy = Math.sin(orbitPitch);
     camPos.set(
       position.x + Math.sin(camYaw) * cy * camDistance,

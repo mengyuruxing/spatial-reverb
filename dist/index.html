@@ -38230,7 +38230,6 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
   new Vector3(0, 2.6, 4.2);   // 后上方
   const camPos = new Vector3();
   const lookTarget = new Vector3();
-  let orbitYaw = 0;        // 拖屏环绕角（相对化身朝向）
   let orbitPitch = 0.32;   // 俯仰
   let camDistance = 4.2;
 
@@ -38274,7 +38273,7 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
   const onJoyMove = (e) => {
     if (!joy.active || e.pointerId !== joy.id) return;
     const dx = e.clientX - joy.cx, dy = e.clientY - joy.cy;
-    const max = 46;
+    const max = 38;
     const len = Math.hypot(dx, dy);
     const cl = Math.min(len, max);
     const nx = len > 0 ? dx / len : 0, ny = len > 0 ? dy / len : 0;
@@ -38290,20 +38289,11 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     joyBase.classList.remove('is-active');
   };
 
-  /* ---------- 拖屏环绕视角（未点在摇杆上的触点） ---------- */
-  let dragId = -1, dragX = 0, dragY = 0;
-
-  const onDown = (e) => {
-    if (!enabled) return;
-    dragId = e.pointerId; dragX = e.clientX; dragY = e.clientY;
-  };
-  const onMove = (e) => {
-    if (e.pointerId !== dragId || !enabled) return;
-    const dx = e.clientX - dragX, dy = e.clientY - dragY;
-    dragX = e.clientX; dragY = e.clientY;
-    orbitYaw -= dx * 0.006;
-    orbitPitch = Math.max(-0.1, Math.min(1.1, orbitPitch + dy * 0.004));
-  };
+  /* ---------- 触屏拖动：不做视角旋转（主人反馈：镜头不要乱转）。
+     保留事件监听只为了 preventDefault 防页面滚动。 ---------- */
+  let dragId = -1;
+  const onDown = (e) => { if (enabled) { dragId = e.pointerId; e.preventDefault?.(); } };
+  const onMove = (e) => { if (e.pointerId === dragId) e.preventDefault?.(); };
   const onUp = (e) => { if (e.pointerId === dragId) dragId = -1; };
 
   /* ---------- 键盘（桌面白送，映射到同一移动矢量） ---------- */
@@ -38373,7 +38363,7 @@ function createAvatar(canvas, camera, colliders, spawn, yaw = 0) {
     body.position.y = 0.9 + Math.sin(performance.now() * 0.002) * 0.03;
 
     // 相机：化身 + 球坐标偏移，带平滑
-    const camYaw = heading + orbitYaw;
+    const camYaw = heading;   // 镜头永远在化身身后（不做自由旋转）
     const cy = Math.cos(orbitPitch), sy = Math.sin(orbitPitch);
     camPos.set(
       position.x + Math.sin(camYaw) * cy * camDistance,
@@ -47199,6 +47189,43 @@ async function fetchArrayBuffer(url, onProgress) {
   return out.buffer;
 }
 
+/* 音频包本地缓存：第一次下载后存 IndexedDB，之后打开直接秒读。
+   8.9MB 在手机网络下要几十秒，这是「加载这么久」的根因；
+   缓存后第二次起不再走网络。 */
+const PACK_DB = 'acoustic-space-music';
+function idbPack(mode, key, value) {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(PACK_DB, 2);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('pack')) {
+          req.result.createObjectStore('pack');
+        }
+      };
+      req.onsuccess = () => {
+        const tx = req.result.transaction('pack', mode);
+        const st = tx.objectStore('pack');
+        const r = mode === 'readonly' ? st.get(key) : st.put(value, key);
+        r.onsuccess = () => resolve(mode === 'readonly' ? (r.result || null) : true);
+        r.onerror = () => resolve(null);
+      };
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+
+async function fetchArrayBufferCached(url, onProgress) {
+  // 先查本地缓存（命中则无网络请求，直接满进度）
+  const cached = await idbPack('readonly', 'pack.dat', null);
+  if (cached?.data) {
+    onProgress?.(1);
+    return cached.data;
+  }
+  const buf = await fetchArrayBuffer(url, onProgress);
+  idbPack('readwrite', 'pack.dat', { data: buf, savedAt: Date.now() });
+  return buf;
+}
+
 async function fetchJson(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url} 返回 ${res.status}`);
@@ -47686,7 +47713,7 @@ async function createAudioEngine({ sceneId: initialSceneId = 'cathedral', onStat
   async function getPackEntries() {
     if (packEntries) return packEntries;
     emit('loading', '正在读取音频包…', { progress: 0 });
-    const buffer = await fetchArrayBuffer(PACK_URL$1, (p) => {
+    const buffer = await fetchArrayBufferCached(PACK_URL$1, (p) => {
       emit('loading', '正在读取音频包…', { progress: p });
     });
     packEntries = parsePack(buffer);
@@ -51725,14 +51752,14 @@ body.is-ui-mode::before {
 /* ---------- 虚拟摇杆（第三人称化身） ---------- */
 .avatar-joystick {
   position: fixed;
-  left: 26px;
-  bottom: 26px;
-  width: 108px;
-  height: 108px;
+  right: 22px;        /* 右下：左下是分区信息与移动方向键的领地 */
+  bottom: 96px;       /* 抬高到底部控制条之上，不挡 UI */
+  width: 88px;
+  height: 88px;
   border-radius: 50%;
-  background: rgba(16, 17, 21, .35);
-  border: 1px solid rgba(255, 255, 255, .14);
-  backdrop-filter: blur(10px);
+  background: rgba(16, 17, 21, .28);   /* 更透明，少抢画面 */
+  border: 1px solid rgba(255, 255, 255, .12);
+  backdrop-filter: blur(6px);
   z-index: 20;
   touch-action: none;
   display: none;   /* 默认隐藏，触屏才显示 */
@@ -51744,9 +51771,9 @@ body.is-ui-mode::before {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 46px;
-  height: 46px;
-  margin: -23px 0 0 -23px;
+  width: 38px;
+  height: 38px;
+  margin: -19px 0 0 -19px;
   border-radius: 50%;
   background: rgba(255, 232, 184, .85);
   box-shadow: 0 2px 10px rgba(0, 0, 0, .5);
