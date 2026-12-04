@@ -321,6 +321,12 @@ async function start() {
       audio = await createAudioEngine({ sceneId: SCENES[sceneIndex].id, onStatus: handleAudioStatus, zoneLayout: authored.zones, activate: true });
       audio.setListener(controller.position.x, controller.position.z);
     }
+    // 引擎内部会把加载失败收成一条 error 状态；这时别往下走，
+    // 否则后面的「无背景音乐」会盖掉真正的失败原因。
+    if (!audio.ready) {
+      hud.setPlaying(false);
+      return;
+    }
     // 环境声层：跟音频引擎共用上下文与 master，失败不影响音乐
     if (!ambience) {
       ambience = createAmbience({
@@ -397,6 +403,8 @@ function handleAudioStatus(s) {
   if (s.type === 'play') setPlaybackUI(true);
   if (s.type === 'error') {
     hud.showError(s.message);
+    hud.setStatus(s.message, 'error');   // toast 会自己消失，状态栏留一句
+    hud.setProgress(null);
     hud.hideLoading();   // 出错也要关遮罩，不能把人关在加载页里
     return;
   }

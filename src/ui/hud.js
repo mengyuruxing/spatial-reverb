@@ -882,6 +882,8 @@ export function createHUD(root, callbacks = {}) {
   const api = {
     setStatus(text, kind = 'info') {
       const value = text == null ? '' : String(text);
+      // 报错要留着让人看见，别被画质降级这类 info 提示顶掉。
+      if (kind === 'info' && status.dataset.kind === 'error') return;
       status.textContent = value;
       status.dataset.kind = kind || 'info';
       status.classList.toggle('is-visible', value.length > 0);
